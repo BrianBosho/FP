@@ -143,12 +143,24 @@ def iter_source_roots(exp_root: Path) -> list[Path]:
         exp_root / "citeseer_results_prelim",
         exp_root / "pubmed_results_prelim",
     ]
-    return [p for p in candidates if p.exists()]
+    return [p for p in candidates if p.exists() and not p.is_symlink()]
 
 
 def find_condition_dirs(source_roots: Iterable[Path]) -> Iterable[tuple[Path, re.Match[str]]]:
     for root in source_roots:
         for directory in sorted(p for p in root.rglob("*") if p.is_dir()):
+            if directory.is_symlink():
+                continue
+            try:
+                relative_parts = directory.relative_to(root).parts
+            except ValueError:
+                relative_parts = ()
+            if relative_parts and relative_parts[0] == "registry":
+                continue
+            if len(relative_parts) >= 2 and relative_parts[:2] == ("legacy", "all_results"):
+                continue
+            if "structured_sources" in directory.parts:
+                continue
             match = CONDITION_RE.match(directory.name)
             if match:
                 yield directory, match

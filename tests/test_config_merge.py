@@ -10,11 +10,15 @@ def test_base_and_dataset_config_merge():
     base = OmegaConf.load("conf/base.yaml")
     dataset = OmegaConf.load("conf/cora_config.yaml")
     merged = OmegaConf.merge(base, dataset)
+    override_check = OmegaConf.merge(
+        OmegaConf.create({"results_dir": "__base_default__"}),
+        dataset,
+    )
 
-    # Dataset config should override base
-    assert merged["results_dir"] == "results/IEEE/cora"
+    # Dataset config should override base without baking in historical paths.
+    assert merged["results_dir"] == dataset["results_dir"]
+    assert override_check["results_dir"] == dataset["results_dir"]
 
     # Base config should still provide defaults
     assert "paths" in merged
     assert "datasets_dir" in merged["paths"]
-

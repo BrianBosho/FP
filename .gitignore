@@ -45,8 +45,11 @@ wandb/
 logs/
 training_logs/
 runs/
+runs
 results/
+results
 results_summary/
+results_summary
 archive/
 !experiments/configs/archive/
 !experiments/configs/archive/**
@@ -99,8 +102,11 @@ fedgraph/
 # Experiment result output directories
 ############################
 experiments/*_results_prelim/
+experiments/*_results_prelim
 experiments/*_results_test/
+experiments/*_results_test
 experiments/propagator_eval/results/
+experiments/propagator_eval/results
 experiments/propagator_eval/figures/fig_*.png
 
 ############################
@@ -138,8 +144,11 @@ experiments/scheduler/runs/*/attempt_*/wrapper.log
 ############################
 # Experiment artifacts
 ############################
-experiments/results/
+experiments/results/*
+!experiments/results/
+!experiments/results/README.md
 experiments/all_results/
+experiments/all_results
 experiments/logs/
 experiments/output/
 experiments/propagator_eval/.tmp_runner_configs/
