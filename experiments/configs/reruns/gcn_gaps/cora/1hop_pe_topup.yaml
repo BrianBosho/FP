@@ -1,0 +1,20 @@
+# Gap-fill: Cora GCN — 1-hop PE (adj + diff), β∈{1, 10000}
+# Existing: 3 reps each (iter80, t1.0) directly in cora/gcn/1-hop/
+# New runs deposit into the same config dirs → pooled to 10+ reps.
+
+datasets: [Cora]
+num_clients: [10]
+num_rounds: 600
+beta: [1, 10000]
+data_loading: [adjacency, diffusion]
+models: [GCN]
+hop: 1
+use_pe: [true]
+pe_r: 32
+pe_P: 8
+
+repetitions: 10
+experiment_seed: null
+aggregation: "fedavg_weighted"
+early_stopping_patience: 30
+results_dir: experiments/results/current/planetoid/cora/gcn/1-hop

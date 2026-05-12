@@ -1,0 +1,17 @@
+# Gap-fill: Citeseer GCN - 2-hop no-PE adjacency/diffusion.
+# Existing inventory: 3/10 reps per cell. Add 7 to reach 10.
+
+datasets: [Citeseer]
+num_clients: [10]
+num_rounds: 600
+beta: [1, 10000]
+data_loading: [adjacency, diffusion]
+models: [GCN]
+hop: 2
+use_pe: [false]
+
+repetitions: 7
+experiment_seed: null
+aggregation: "fedavg_weighted"
+early_stopping_patience: 30
+results_dir: experiments/results/current/planetoid/citeseer/gcn/2-hop

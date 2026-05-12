@@ -1,0 +1,21 @@
+# Gap-fill: Citeseer GCN - 2-hop nope safe slice.
+# Current inventory before this rerun:
+# - zero_hop beta=1 and beta=10000 are missing and need 10 reps.
+# - adjacency/diffusion have 3/10 and need 7-rep topups.
+# - full has 6/10 and needs 4-rep topups.
+# This queued config handles only the missing zero_hop cells to avoid overshooting.
+
+datasets: [Citeseer]
+num_clients: [10]
+num_rounds: 600
+beta: [1, 10000]
+data_loading: [zero_hop]
+models: [GCN]
+hop: 2
+use_pe: [false]
+
+repetitions: 10
+experiment_seed: null
+aggregation: "fedavg_weighted"
+early_stopping_patience: 30
+results_dir: experiments/results/current/planetoid/citeseer/gcn/2-hop

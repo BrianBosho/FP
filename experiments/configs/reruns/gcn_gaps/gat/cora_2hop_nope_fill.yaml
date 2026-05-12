@@ -1,0 +1,22 @@
+# Gap-fill: Cora GAT — 2-hop nope partial configs
+# Gaps:
+#   diffusion  β=10000  → 9 reps in best dir (need 10 clean)
+#   zero_hop   β=10000  → 6+4 reps across two dirs with float/int beta mismatch
+# Fresh 10-rep runs in a new batch dir; old partial dirs remain but are superseded.
+
+datasets: [Cora]
+num_clients: [10]
+num_rounds: 600
+beta: [10000]
+data_loading: [diffusion, zero_hop]
+models: [GAT]
+hop: 2
+use_pe: [false]
+
+repetitions: 10
+experiment_seed: null
+aggregation: "fedavg_weighted"
+early_stopping_patience: 30
+num_iterations: 50
+diffusion_t: 0.1
+results_dir: experiments/results/current/planetoid/cora/gat/2-hop/gat_gaps_2hop_fill

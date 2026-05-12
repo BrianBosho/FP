@@ -1,0 +1,20 @@
+# Gap-fill: Pubmed GCN - 2-hop PE (adj + diff), beta in {10, 10000}.
+# Existing: 3 reps each directly in pubmed/gcn/2-hop; add 7 to reach 10.
+# Pubmed IID/non-IID betas are 10 and 10000.
+
+datasets: [Pubmed]
+num_clients: [10]
+num_rounds: 600
+beta: [10, 10000]
+data_loading: [adjacency, diffusion]
+models: [GCN]
+hop: 2
+use_pe: [true]
+pe_r: 32
+pe_P: 8
+
+repetitions: 7
+experiment_seed: null
+aggregation: "fedavg_weighted"
+early_stopping_patience: 30
+results_dir: experiments/results/current/planetoid/pubmed/gcn/2-hop

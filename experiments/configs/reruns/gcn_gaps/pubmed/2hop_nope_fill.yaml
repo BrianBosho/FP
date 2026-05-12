@@ -1,0 +1,21 @@
+# Gap-fill: Pubmed GCN - 2-hop nope safe slice, beta in {10, 10000}.
+# Current inventory before this rerun:
+# - full and zero_hop are missing and need 10 reps.
+# - adjacency/diffusion have 3/10 and need 7-rep topups.
+# This queued config handles only full and zero_hop to avoid overshooting.
+# Pubmed IID/non-IID betas are 10 and 10000.
+
+datasets: [Pubmed]
+num_clients: [10]
+num_rounds: 600
+beta: [10, 10000]
+data_loading: [full, zero_hop]
+models: [GCN]
+hop: 2
+use_pe: [false]
+
+repetitions: 10
+experiment_seed: null
+aggregation: "fedavg_weighted"
+early_stopping_patience: 30
+results_dir: experiments/results/current/planetoid/pubmed/gcn/2-hop

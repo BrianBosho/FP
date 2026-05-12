@@ -1,0 +1,19 @@
+# Gap-fill: Citeseer GCN - 2-hop PE (adj + diff), beta in {1, 10000}.
+# Existing: 3 reps each directly in citeseer/gcn/2-hop; add 7 to reach 10.
+
+datasets: [Citeseer]
+num_clients: [10]
+num_rounds: 600
+beta: [1, 10000]
+data_loading: [adjacency, diffusion]
+models: [GCN]
+hop: 2
+use_pe: [true]
+pe_r: 32
+pe_P: 8
+
+repetitions: 7
+experiment_seed: null
+aggregation: "fedavg_weighted"
+early_stopping_patience: 30
+results_dir: experiments/results/current/planetoid/citeseer/gcn/2-hop

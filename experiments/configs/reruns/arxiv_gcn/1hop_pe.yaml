@@ -1,0 +1,32 @@
+# ArXiv GCN 1-hop, with PE — adjacency + diffusion, beta in {1, 10000}, 5 reps.
+# Fresh batch: no existing 1-hop results on disk.
+
+datasets: [ogbn-arxiv]
+num_clients: [10]
+num_rounds: 200
+beta: [1, 10000]
+data_loading: [adjacency, diffusion]
+models: [GCN]
+hop: 1
+use_pe: [true]
+pe_r: 32
+pe_P: 8
+
+repetitions: 5
+experiment_seed: null
+aggregation: "fedavg_weighted"
+early_stopping_patience: 20
+num_iterations: 50
+diffusion_t: 0.1
+
+keep_data_on_gpu: false
+max_concurrent_clients: 2
+adaptive_device: true
+
+training:
+  lr: 0.01
+  optimizer: "Adam"
+  weight_decay: 0
+
+wandb_project: "FGL_large"
+results_dir: experiments/results/current/large/ogbn-arxiv/gcn/arxiv_gcn_1hop_pe

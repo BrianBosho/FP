@@ -1,0 +1,30 @@
+# ArXiv GCN 2-hop, no PE — full operator only for missing betas.
+# beta=10000 already has 10 exact iter50/t0.1 reps in OGBN_scalability_validation.
+
+datasets: [ogbn-arxiv]
+num_clients: [10]
+num_rounds: 200
+beta: [1]
+data_loading: [full]
+models: [GCN]
+hop: 2
+use_pe: [false]
+
+repetitions: 5
+experiment_seed: null
+aggregation: "fedavg_weighted"
+early_stopping_patience: 20
+num_iterations: 50
+diffusion_t: 0.1
+
+keep_data_on_gpu: false
+max_concurrent_clients: 2
+adaptive_device: true
+
+training:
+  lr: 0.01
+  optimizer: "Adam"
+  weight_decay: 0
+
+wandb_project: "FGL_large"
+results_dir: experiments/results/current/large/ogbn-arxiv/gcn/arxiv_gcn_2hop_nope_full_missing

@@ -1,0 +1,20 @@
+# Amazon Computers — GCN 2-hop, no PE, all 4 operators, beta in {1, 10, 10000}.
+
+datasets: [Computers]
+num_clients: [10]
+num_rounds: 200
+beta: [1, 10, 10000]
+data_loading: [zero_hop, adjacency, diffusion, full]
+models: [GCN]
+hop: 2
+use_pe: [false]
+
+repetitions: 5
+experiment_seed: null
+aggregation: "fedavg_weighted"
+num_iterations: 50
+diffusion_t: 0.1
+adaptive_device: true
+
+wandb_project: "FGL_large"
+results_dir: experiments/results/current/large/amazon-computers/gcn/amazon_computers_2hop_nope

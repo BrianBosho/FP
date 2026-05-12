@@ -1,0 +1,20 @@
+# Gap-fill: Cora GCN — 1-hop nope missing/partial configs
+# Gaps: diffusion β=1 (0 reps), full β=1 (6 reps), full β=10000 (5 reps)
+# Fresh 10-rep runs in a new batch dir — old partials remain as separate rows.
+
+datasets: [Cora]
+num_clients: [10]
+num_rounds: 600
+beta: [1, 10000]
+data_loading: [diffusion, full]
+models: [GCN]
+hop: 1
+use_pe: [false]
+
+repetitions: 10
+experiment_seed: null
+aggregation: "fedavg_weighted"
+early_stopping_patience: 30
+num_iterations: 50
+diffusion_t: 0.1
+results_dir: experiments/results/current/planetoid/cora/gcn/1-hop/gcn_gaps_1hop_fill

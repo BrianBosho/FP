@@ -1,0 +1,33 @@
+# ArXiv GCN 2-hop, no PE — zero_hop/adjacency/diffusion, beta in {1, 10000}, 5 reps.
+# Fresh batch dir (iter50/t0.1); existing hop2 results used iter80/t1.0 and
+# are fragmented across multiple batch dirs — not worth merging.
+# Full beta=10000 already has 10 exact iter50/t0.1 reps in OGBN_scalability_validation;
+# full beta=1 is handled by 2hop_nope_full_missing.yaml.
+
+datasets: [ogbn-arxiv]
+num_clients: [10]
+num_rounds: 200
+beta: [1, 10000]
+data_loading: [zero_hop, adjacency, diffusion]
+models: [GCN]
+hop: 2
+use_pe: [false]
+
+repetitions: 5
+experiment_seed: null
+aggregation: "fedavg_weighted"
+early_stopping_patience: 20
+num_iterations: 50
+diffusion_t: 0.1
+
+keep_data_on_gpu: false
+max_concurrent_clients: 2
+adaptive_device: true
+
+training:
+  lr: 0.01
+  optimizer: "Adam"
+  weight_decay: 0
+
+wandb_project: "FGL_large"
+results_dir: experiments/results/current/large/ogbn-arxiv/gcn/arxiv_gcn_2hop_nope

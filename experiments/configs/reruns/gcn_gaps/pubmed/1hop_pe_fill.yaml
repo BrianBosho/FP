@@ -1,0 +1,20 @@
+# Gap-fill: Pubmed GCN — 1-hop PE (adj + diff), β∈{10, 10000}
+# No PE results exist for Pubmed 1-hop → 10 fresh reps each.
+# Pubmed IID/non-IID betas are 10 and 10000 (not 1 and 10000).
+
+datasets: [Pubmed]
+num_clients: [10]
+num_rounds: 600
+beta: [10, 10000]
+data_loading: [adjacency, diffusion]
+models: [GCN]
+hop: 1
+use_pe: [true]
+pe_r: 32
+pe_P: 8
+
+repetitions: 10
+experiment_seed: null
+aggregation: "fedavg_weighted"
+early_stopping_patience: 30
+results_dir: experiments/results/current/planetoid/pubmed/gcn/1-hop
