@@ -1,0 +1,10 @@
+63M	results
+6.3M	results_summary
+21M	runs
+423M	experiments/results
+785M	experiments/output
+18M	experiments/citeseer_results_prelim
+18M	experiments/cora_results_test
+17M	experiments/pubmed_results_prelim
+584K	data
+4.5M	local_datasets
