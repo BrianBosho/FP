@@ -162,6 +162,17 @@ experiments/scheduler/task_status.json
 memory/
 
 ############################
+# Agent identity files (never commit)
+############################
+agent/
+
+############################
+# Generated propagator eval figures
+############################
+experiments/legacy/propagator_eval/figures/*.png
+experiments/legacy/propagator_eval/.tmp_runner_configs/
+
+############################
 # Misc root artifacts
 ############################
 experiment_runner_phase1.zip
