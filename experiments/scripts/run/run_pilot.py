@@ -11,13 +11,14 @@ import sys
 from pathlib import Path
 
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
+# experiments/scripts/run/ is 3 levels below repo root
+REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_CONFIG = REPO_ROOT / "experiments" / "pilots" / "R1_cora_quick.yaml"
 DEFAULT_PYTHON = "/home/bosho/.conda/envs/fedgnn/bin/python"
 
 
 def latest_summary(results_dir: Path) -> Path | None:
-    summary_dir = REPO_ROOT / "results_summary" / results_dir.name
+    summary_dir = REPO_ROOT / "experiments" / "results" / "legacy" / "root_results_summary" / results_dir.name
     summaries = sorted(summary_dir.glob("summary_results_*.json"))
     return summaries[-1] if summaries else None
 

@@ -16,8 +16,11 @@ import json
 import os
 import time
 from itertools import product
+from pathlib import Path
 
 import yaml
+
+from src.fedgnn.utils.project_paths import find_repo_root
 
 
 # ---------------------------------------------------------------------------
@@ -25,10 +28,9 @@ import yaml
 # ---------------------------------------------------------------------------
 
 def load_config(config_path: str) -> dict:
-    base_path = os.path.join(os.path.dirname(__file__), "../../../../conf/base.yaml")
-    base_path = os.path.normpath(base_path)
+    base_path = find_repo_root() / "experiments" / "configs" / "archive" / "conf_legacy" / "base.yaml"
     cfg = {}
-    if os.path.exists(base_path):
+    if base_path.exists():
         with open(base_path) as f:
             cfg.update(yaml.safe_load(f) or {})
     with open(config_path) as f:

@@ -41,20 +41,19 @@ except ImportError:
     def _find_repo_root(start: Path) -> Path:
         """
         Backward compatibility: if running from within `src/` and `src.*` imports fail,
-        find repo root by searching for `conf/base.yaml` up the directory tree.
+        find repo root by searching for `pytest.ini` up the directory tree.
         """
         start = start.resolve()
         for p in [start, *start.parents]:
-            if (p / "conf" / "base.yaml").exists():
+            if (p / "pytest.ini").exists():
                 return p
         # Fallback: src/fedgnn/data/datasets.py -> src/fedgnn/data -> src/fedgnn -> src -> repo root
         return start.parents[3]
 
 
 def load_config():
-    # Repo root contains `conf/base.yaml`
     project_root = _find_repo_root(Path(__file__).resolve())
-    config_path = project_root / "conf" / "base.yaml"
+    config_path = project_root / "experiments" / "configs" / "archive" / "conf_legacy" / "base.yaml"
 
     with open(config_path, 'r') as f:
         config = yaml.safe_load(f)

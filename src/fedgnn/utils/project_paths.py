@@ -15,18 +15,18 @@ class ResolvedResultsPaths:
 
 def find_repo_root(start: Optional[Path] = None) -> Path:
     """
-    Locate the federated-gnn repository root by walking parents until we find `conf/base.yaml`.
-    Falls back to the directory containing this file's grandparent if not found.
+    Locate the federated-gnn repository root by walking parents until we find `pytest.ini`.
+    Falls back to four levels above this file (src/fedgnn/utils/project_paths.py → repo root).
     """
     if start is None:
         start = Path(__file__).resolve()
 
     for p in [start, *start.parents]:
-        if (p / "conf" / "base.yaml").exists():
+        if (p / "pytest.ini").exists():
             return p
 
     # Fallback: src/fedgnn/utils/project_paths.py -> src/fedgnn/utils -> src/fedgnn -> src -> repo_root
-    return Path(__file__).resolve().parents[2]
+    return Path(__file__).resolve().parents[3]
 
 
 def _is_within(child: Path, parent: Path) -> bool:
@@ -40,7 +40,7 @@ def _is_within(child: Path, parent: Path) -> bool:
 def resolve_results_and_summary_dirs(
     results_dir: Optional[str],
     *,
-    default_results_subdir: str = "runs/experiments",
+    default_results_subdir: str = "experiments/results/current",
     repo_root: Optional[Path] = None,
 ) -> ResolvedResultsPaths:
     """
@@ -61,11 +61,8 @@ def resolve_results_and_summary_dirs(
     results_dir_path = results_dir_path.resolve()
     inside_repo = _is_within(results_dir_path, repo_root)
 
-    # Summary directory:
-    # - If results are inside the repo, keep summaries under <repo>/results_summary/<results_dir_name>
-    # - If results are outside the repo, keep summaries adjacent to results_dir (legacy-friendly)
     if inside_repo:
-        summary_dir = (repo_root / "results_summary" / results_dir_path.name).resolve()
+        summary_dir = (repo_root / "experiments" / "results" / "legacy" / "root_results_summary" / results_dir_path.name).resolve()
     else:
         summary_dir = (results_dir_path.parent / "results_summary" / results_dir_path.name).resolve()
 

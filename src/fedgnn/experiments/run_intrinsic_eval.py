@@ -19,6 +19,7 @@ import os
 import time
 from itertools import product
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
 
 import torch
 import yaml
@@ -28,6 +29,7 @@ from src.fedgnn.data.loaders import load_dataset
 from src.fedgnn.data.partitioning import label_dirichlet_partition
 from src.fedgnn.data.propagation import propagate_features, _compute_intrinsic_metrics
 from src.fedgnn.utils.run import resolve_torch_device
+from src.fedgnn.utils.project_paths import find_repo_root
 
 
 # ---------------------------------------------------------------------------
@@ -35,10 +37,9 @@ from src.fedgnn.utils.run import resolve_torch_device
 # ---------------------------------------------------------------------------
 
 def load_config(config_path: str) -> dict:
-    base_path = os.path.join(os.path.dirname(__file__), "../../../../conf/intrinsic_eval.yaml")
-    base_path = os.path.normpath(base_path)
+    base_path = find_repo_root() / "experiments" / "configs" / "archive" / "conf_legacy" / "intrinsic_eval.yaml"
     cfg = {}
-    if os.path.exists(base_path):
+    if base_path.exists():
         with open(base_path) as f:
             cfg.update(yaml.safe_load(f) or {})
     with open(config_path) as f:
