@@ -1,0 +1,29 @@
+# Ablation: client-count scaling — CiteSeer
+# Sweeps K ∈ {1,2,4,6,8,10,12,14,16,18,20} across all 4 operators,
+# IID (beta=10000) and non-IID (beta=1), 5 reps.
+# 11 × 4 × 2 × 5 = 440 runs
+
+datasets: [Citeseer]
+num_clients: [1, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20]
+num_rounds: 300
+beta: [1, 10000]
+data_loading: [zero_hop, adjacency, diffusion, full]
+models: [GCN]
+hop: 1
+use_pe: [false]
+
+repetitions: 5
+experiment_seed: null
+save_results: true
+use_wandb: false
+aggregation: "fedavg_weighted"
+early_stopping_patience: 20
+num_iterations: 50
+diffusion_t: 0.1
+
+device: cuda
+feature_prop_device: cuda
+keep_data_on_gpu: true
+max_concurrent_clients: 20
+
+results_dir: experiments/results/current/ablations/client_count/citeseer

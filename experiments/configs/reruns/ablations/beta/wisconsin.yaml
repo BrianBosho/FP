@@ -1,0 +1,43 @@
+# Ablation: heterogeneity sweep — Wisconsin (heterophilic)
+# Sweeps beta ∈ {0.1, 0.5, 1, 5, 10, 50, 100, 1000, 10000} across all 4 operators.
+# 9 betas × 4 ops × 5 reps = 180 runs
+
+datasets: [Wisconsin]
+num_clients: [10]
+num_rounds: 200
+beta: [0.1, 0.5, 1, 5, 10, 50, 100, 1000, 10000]
+data_loading: [zero_hop, adjacency, diffusion, full]
+models: [GCN]
+hop: 1
+use_pe: [false]
+
+repetitions: 5
+experiment_seed: null
+save_results: true
+use_wandb: false
+aggregation: "fedavg_weighted"
+early_stopping_patience: 20
+epochs: 3
+num_iterations: 50
+diffusion_t: 0.1
+
+model_architecture:
+  GCN:
+    hidden_dim: 32
+    num_layers: 2
+    dropout: 0.5
+    normalization: "none"
+
+training:
+  lr: 0.01
+  optimizer: "Adam"
+  weight_decay: 0.0005
+  epochs: 3
+  patience: 20
+
+device: cuda
+feature_prop_device: cuda
+keep_data_on_gpu: true
+max_concurrent_clients: 10
+
+results_dir: experiments/results/current/ablations/beta/wisconsin

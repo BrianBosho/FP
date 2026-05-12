@@ -1,0 +1,31 @@
+# Ablation: propagation depth (T) — Cora
+# Sweeps num_iterations T ∈ {1, 5, 10, 25, 50, 100} for diffusion operator,
+# IID and non-IID regimes, 5 reps.
+# 6 T values × 2 betas × 5 reps = 60 runs
+# Purpose: shows accuracy vs. per-round communication cost tradeoff.
+
+datasets: [Cora]
+num_clients: [10]
+num_rounds: 300
+beta: [1, 10000]
+data_loading: [diffusion]
+models: [GCN]
+hop: 1
+use_pe: [false]
+
+num_iterations: [1, 5, 10, 25, 50, 100]
+diffusion_t: 0.1
+
+repetitions: 5
+experiment_seed: null
+save_results: true
+use_wandb: false
+aggregation: "fedavg_weighted"
+early_stopping_patience: 20
+
+device: cuda
+feature_prop_device: cuda
+keep_data_on_gpu: true
+max_concurrent_clients: 10
+
+results_dir: experiments/results/current/ablations/communication_cost/t_sweep

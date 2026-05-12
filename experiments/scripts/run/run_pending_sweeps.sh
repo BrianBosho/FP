@@ -38,8 +38,9 @@ CONFIGS=(
     "${ABL_BETA_DIR}/texas.yaml:::ablation_beta_texas"
     "${ABL_BETA_DIR}/wisconsin.yaml:::ablation_beta_wisconsin"
 
-    # ── Ablation: communication cost (config pending) ─────────────────────────
-    "${ABL_COMM_DIR}/communication_cost_analysis.yaml:::ablation_comm_cost"
+    # ── Ablation: communication cost ─────────────────────────────────────────
+    "${ABL_COMM_DIR}/communication_cost_t_sweep.yaml:::ablation_comm_cost_t_sweep"
+    "${ABL_COMM_DIR}/communication_cost_l1_vs_l2.yaml:::ablation_comm_cost_l1_vs_l2"
 )
 # Heterophilic total: 480 runs  |  Ablations: pending configs
 

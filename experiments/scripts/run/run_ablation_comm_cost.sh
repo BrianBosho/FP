@@ -15,7 +15,8 @@ CONFIGS_DIR="${REPO_ROOT}/experiments/configs/reruns/ablations/communication_cos
 mkdir -p "${LOG_DIR}"
 
 CONFIGS=(
-    "communication_cost_analysis"
+    "communication_cost_t_sweep"    # diffusion T ∈ {1,5,10,25,50,100} × 2 betas × 5 reps = 60 runs
+    "communication_cost_l1_vs_l2"   # 4 ops × hop {1,2} × 2 betas × 5 reps = 80 runs
 )
 
 TOTAL="${#CONFIGS[@]}"
