@@ -15,10 +15,18 @@ CONFIGS_DIR="${REPO_ROOT}/experiments/configs/reruns/heterophilic_gcn"
 mkdir -p "${LOG_DIR}"
 
 CONFIGS=(
-    "texas_hop1"       # 4 ops x 3 betas x 10 reps = 120 runs
-    "texas_hop2"       # 4 ops x 3 betas x 10 reps = 120 runs
-    "wisconsin_hop1"   # 4 ops x 3 betas x 10 reps = 120 runs
-    "wisconsin_hop2"   # 4 ops x 3 betas x 10 reps = 120 runs
+    # Geom-GCN splits (Table A)
+    "texas_hop1"            # 4 ops x 2 betas x 10 reps = 80 runs
+    "texas_hop2"            # 4 ops x 2 betas x 10 reps = 80 runs
+    "wisconsin_hop1"        # 4 ops x 2 betas x 10 reps = 80 runs
+    "wisconsin_hop2"        # 4 ops x 2 betas x 10 reps = 80 runs
+    # Platonov benchmark splits (Table B)
+    "amazon_ratings_hop1"   # 4 ops x 2 betas x 10 reps = 80 runs
+    "amazon_ratings_hop2"   # 4 ops x 2 betas x 10 reps = 80 runs
+    "minesweeper_hop1"      # 4 ops x 2 betas x 10 reps = 80 runs
+    "minesweeper_hop2"      # 4 ops x 2 betas x 10 reps = 80 runs
+    "roman_empire_hop1"     # 4 ops x 2 betas x 10 reps = 80 runs
+    "roman_empire_hop2"     # 4 ops x 2 betas x 10 reps = 80 runs
 )
 
 TOTAL="${#CONFIGS[@]}"
