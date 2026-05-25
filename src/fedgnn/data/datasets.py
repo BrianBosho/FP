@@ -1,6 +1,6 @@
 """Dataset loading, preprocessing, partitioning, and propagation utilities."""
 
-from torch_geometric.datasets import Planetoid, FacebookPagePage, Amazon, WebKB
+from torch_geometric.datasets import Planetoid, FacebookPagePage, Amazon, WebKB, HeterophilousGraphDataset, Actor
 from ogb.nodeproppred import PygNodePropPredDataset
 import torch_geometric.transforms as transforms
 from torch_geometric.utils import to_undirected, add_remaining_self_loops
@@ -70,11 +70,13 @@ class GraphDataset:
     """Base class for handling different graph datasets with consistent structure."""
 
     SUPPORTED_DATASETS = {
-        "planetoid": ["Cora", "Citeseer", "Pubmed"],
-        "facebook": ["FacebookPagePage"],
-        "ogb": ["ogbn-arxiv", "ogbn-products"],
-        "amazon": ["Computers", "Photo"],
-        "webkb": ["Texas", "Wisconsin"],
+        "planetoid":    ["Cora", "Citeseer", "Pubmed"],
+        "facebook":     ["FacebookPagePage"],
+        "ogb":          ["ogbn-arxiv", "ogbn-products"],
+        "amazon":       ["Computers", "Photo"],
+        "webkb":        ["Texas", "Wisconsin"],
+        "heterophilous": ["Roman-empire", "Amazon-ratings", "Minesweeper"],
+        "actor":        ["Actor"],
     }
 
     def __init__(self, device = "cuda"):
@@ -96,6 +98,8 @@ class GraphDataset:
             self.config['paths']['amazon']['photo'],
             self.config['paths']['webkb']['texas'],
             self.config['paths']['webkb']['wisconsin'],
+            self.config['paths'].get('heterophilous', {}).get('root', os.path.join(self.config['paths']['datasets_dir'], 'heterophilous')),
+            self.config['paths'].get('actor', {}).get('root', os.path.join(self.config['paths']['datasets_dir'], 'actor')),
         ]:
             resolved = Path(path).resolve()
             if not resolved.exists():
@@ -132,6 +136,10 @@ class GraphDataset:
                 path = self.config['paths']['amazon']['photo']
         elif name in self.SUPPORTED_DATASETS["webkb"]:
             path = self.config['paths']['webkb'][name_lower]
+        elif name in self.SUPPORTED_DATASETS["heterophilous"]:
+            path = os.path.join(self.config['paths'].get('heterophilous', {}).get('root', os.path.join(self.config['paths']['datasets_dir'], 'heterophilous')), name)
+        elif name in self.SUPPORTED_DATASETS["actor"]:
+            path = os.path.join(self.config['paths'].get('actor', {}).get('root', os.path.join(self.config['paths']['datasets_dir'], 'actor')))
         else:
             raise ValueError(f"Dataset {name} not supported")
         return str(Path(path).resolve())
@@ -159,6 +167,10 @@ class GraphDataset:
             return self._load_amazon(name, device)
         elif name in self.SUPPORTED_DATASETS["webkb"]:
             return self._load_webkb(name, device, config=config)
+        elif name in self.SUPPORTED_DATASETS["heterophilous"]:
+            return self._load_heterophilous(name, device)
+        elif name in self.SUPPORTED_DATASETS["actor"]:
+            return self._load_actor(device)
         else:
             raise ValueError(f"Dataset {name} not supported. Available datasets: {self.get_available_datasets()}")
 
@@ -327,6 +339,55 @@ class GraphDataset:
             )
 
         # Standardize label format
+        if hasattr(data, 'y') and len(data.y.shape) > 1 and data.y.shape[1] == 1:
+            data.y = data.y.squeeze(1)
+
+        return data.to(DEVICE), dataset
+
+    def _load_heterophilous(self, name: str, device = "cuda"):
+        """Load Roman-empire, Amazon-ratings, or Minesweeper from HeterophilousGraphDataset."""
+        DEVICE = _resolve_device(device)
+        dataset_path = self._get_dataset_path(name)
+        dataset = HeterophilousGraphDataset(root=dataset_path, name=name)
+        data = dataset[0]
+
+        # PyG ships [num_nodes, 10] Geom-GCN-style splits — use split 0 only
+        if (hasattr(data, 'train_mask') and getattr(data.train_mask, "dim", lambda: 1)() == 2):
+            data.train_mask = data.train_mask[:, 0].bool()
+            data.val_mask = data.val_mask[:, 0].bool()
+            data.test_mask = data.test_mask[:, 0].bool()
+
+        if hasattr(data, 'edge_index'):
+            data.edge_index = to_undirected(data.edge_index)
+            data.edge_index, _ = add_remaining_self_loops(
+                data.edge_index,
+                num_nodes=data.num_nodes
+            )
+
+        if hasattr(data, 'y') and len(data.y.shape) > 1 and data.y.shape[1] == 1:
+            data.y = data.y.squeeze(1)
+
+        return data.to(DEVICE), dataset
+
+    def _load_actor(self, device = "cuda"):
+        """Load the Actor (film-director-actor-writer) graph from PyG Geom-GCN splits."""
+        DEVICE = _resolve_device(device)
+        dataset_path = self._get_dataset_path("Actor")
+        dataset = Actor(root=dataset_path)
+        data = dataset[0]
+
+        if (hasattr(data, 'train_mask') and getattr(data.train_mask, "dim", lambda: 1)() == 2):
+            data.train_mask = data.train_mask[:, 0].bool()
+            data.val_mask = data.val_mask[:, 0].bool()
+            data.test_mask = data.test_mask[:, 0].bool()
+
+        if hasattr(data, 'edge_index'):
+            data.edge_index = to_undirected(data.edge_index)
+            data.edge_index, _ = add_remaining_self_loops(
+                data.edge_index,
+                num_nodes=data.num_nodes
+            )
+
         if hasattr(data, 'y') and len(data.y.shape) > 1 and data.y.shape[1] == 1:
             data.y = data.y.squeeze(1)
 
