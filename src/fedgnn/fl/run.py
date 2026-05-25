@@ -324,8 +324,12 @@ def initialize_clients(full_data, dataset, clients_data, model_type, cfg, device
         if resolved_device.type != "cuda":
             return 0
 
-        max_concurrent = int(cfg.get("max_concurrent_clients", len(clients_data)) or len(clients_data))
-        return 1.0 / max(1, max_concurrent)
+        # Reserve GPU per actor based on total clients so all actors can be
+        # created upfront. Training concurrency is controlled separately by the
+        # server's max_concurrent_clients batching — using max_concurrent here
+        # causes deadlock when max_concurrent < num_clients (actors hold resources
+        # they can't all get simultaneously).
+        return 1.0 / max(1, len(clients_data))
 
     client_num_gpus = _client_num_gpus()
     if debug:
