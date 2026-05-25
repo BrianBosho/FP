@@ -94,9 +94,10 @@ results.csv
 !artifacts/generate_branch_diff_report.sh
 
 ############################
-# FedGraph baseline (local copy, not tracked — used for reference only)
+# FedGraph / FedGCN baselines (local copies, not tracked — used for reference only)
 ############################
 fedgraph/
+FedGCN/
 
 ############################
 # Experiment result output directories
