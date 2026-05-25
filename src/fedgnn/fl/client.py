@@ -222,8 +222,11 @@ class FLClient:
             self.optimizer = torch.optim.Adam(
                 self.model.parameters(), lr=lr, weight_decay=weight_decay
             )
-
-        if optimizer_type == "SGD":
+        elif optimizer_type == "AdamW":
+            self.optimizer = torch.optim.AdamW(
+                self.model.parameters(), lr=lr, weight_decay=weight_decay
+            )
+        elif optimizer_type == "SGD":
             momentum = cfg.get("momentum", 0)
             if momentum > 0:
                 self.optimizer = torch.optim.SGD(
@@ -234,6 +237,8 @@ class FLClient:
                 self.optimizer = torch.optim.SGD(
                     self.model.parameters(), lr=lr, weight_decay=weight_decay
                 )
+        else:
+            raise ValueError(f"Unknown optimizer type: {optimizer_type}")
 
 
         self.criterion = torch.nn.NLLLoss()
