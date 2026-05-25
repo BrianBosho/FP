@@ -246,15 +246,16 @@ def propagate_features(x: Tensor, edge_index: Tensor, mask: Tensor, device,
     if config is None:
         config = {}
 
+    _avg_degree = edge_index.size(1) / max(n_nodes, 1)
     if (
         mode == "diffusion"
-        and n_nodes > 50000
+        and (n_nodes > 50000 or _avg_degree > 20)
         and bool(config.get("force_chebyshev_for_large_graphs", True))
     ):
         print(
-            f"[feature propagation] mode='diffusion' on {n_nodes} nodes uses "
-            f"mode='chebyshev_diffusion' because the large-graph first-order "
-            f"diffusion fallback is not a valid heat kernel."
+            f"[feature propagation] mode='diffusion' on {n_nodes} nodes "
+            f"(avg_degree={_avg_degree:.1f}) uses mode='chebyshev_diffusion' to avoid "
+            f"Taylor series L^4 densification on a dense graph."
         )
         mode = "chebyshev_diffusion"
 

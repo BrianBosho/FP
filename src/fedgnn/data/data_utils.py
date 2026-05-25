@@ -211,9 +211,12 @@ def diffusion_kernel(edge_index: Tensor, num_nodes: int, device: str, t: float =
     # For ogbn-arxiv (169,343 nodes), the full Taylor series is too memory-intensive
     # Instead, use a simplified approximation: exp(-tL) ≈ I - tL (first-order approximation)
 
-    if num_nodes > 50000:  # Large graph threshold
-        # Use first-order approximation for large graphs to avoid memory issues
-        # Create a new identity matrix for the approximation
+    num_edges = row.size(0)
+    avg_degree = num_edges / max(num_nodes, 1)
+    # Dense graphs (avg_degree > 20) cause L^k Taylor terms to densify the sparse
+    # matrix exponentially — use first-order approximation to stay tractable.
+    if num_nodes > 50000 or avg_degree > 20:
+        # Use first-order approximation: exp(-tL) ≈ I - tL
         identity_approx = SparseTensor.eye(num_nodes).to(device)
         diffusion = identity_approx - sparse_scalar_mul(laplacian, t)
     else:
