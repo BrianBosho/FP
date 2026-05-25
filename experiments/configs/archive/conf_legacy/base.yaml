@@ -189,6 +189,10 @@ paths:
   amazon:
     computers: "/home/shared-space/fedgnn-datasets/amazon/computers"
     photo: "/home/shared-space/fedgnn-datasets/amazon/photo"
+  heterophilous:
+    root: "local_datasets/heterophilous"
+  actor:
+    root: "local_datasets/actor"
   webkb:
     texas: "local_datasets/webkb/texas"
     wisconsin: "local_datasets/webkb/wisconsin"

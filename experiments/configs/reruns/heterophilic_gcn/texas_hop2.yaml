@@ -1,9 +1,14 @@
 # Heterophilic GCN - Texas, 2-hop, no PE.
+# Table A: Main FedProp heterophily limitation runs.
+# GCN | 2 layers | hidden 32 | no norm | dropout 0.5 | Adam | lr 0.01 | WD 5e-4
+# FedProp shared: K=10, FedAvg weighted, 1 local epoch/round, 200 rounds, boundary reset enabled
+# beta=10000 (IID), beta=10 (non-IID) — no per-dataset tuning
+# Early stop: 10 rounds patience | Seeds: 10 | Split: Geom-GCN 60/20/20
 
 datasets: [Texas]
 num_clients: [10]
 num_rounds: 200
-beta: [1, 10, 10000]
+beta: [10, 10000]
 data_loading: [zero_hop, adjacency, diffusion, full]
 models: [GCN]
 hop: 2
@@ -12,10 +17,11 @@ use_pe: [false]
 repetitions: 10
 experiment_seed: null
 save_results: true
-use_wandb: false
+use_wandb: true
+wandb_project: "FGL-H"
 aggregation: "fedavg_weighted"
-early_stopping_patience: 20
-epochs: 3
+early_stopping_patience: 10
+epochs: 1
 num_iterations: 50
 diffusion_t: 0.1
 
@@ -30,8 +36,8 @@ training:
   lr: 0.01
   optimizer: "Adam"
   weight_decay: 0.0005
-  epochs: 3
-  patience: 20
+  epochs: 1
+  patience: 10
 
 device: cuda
 feature_prop_device: cuda

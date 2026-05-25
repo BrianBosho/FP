@@ -1,0 +1,47 @@
+# Heterophilic GCN - Minesweeper, 2-hop, no PE.
+# Table B: Optional appendix-only heterophily benchmark (Platonov et al.).
+# GCN | 5 layers | hidden 512 | LayerNorm | dropout 0.2 | AdamW | lr 3e-5 | WD 0
+# FedProp shared: K=10, FedAvg weighted, 1 local epoch/round, 200 rounds, boundary reset enabled
+# beta=10000 (IID), beta=10 (non-IID) — no per-dataset tuning
+# Early stop: 10 rounds patience | Seeds: 10 | Split: Platonov benchmark
+
+datasets: [Minesweeper]
+num_clients: [10]
+num_rounds: 200
+beta: [10, 10000]
+data_loading: [zero_hop, adjacency, diffusion, full]
+models: [GCN]
+hop: 2
+use_pe: [false]
+
+repetitions: 10
+experiment_seed: null
+save_results: true
+use_wandb: true
+wandb_project: "FGL-H"
+aggregation: "fedavg_weighted"
+early_stopping_patience: 10
+epochs: 1
+num_iterations: 50
+diffusion_t: 0.1
+
+model_architecture:
+  GCN:
+    hidden_dim: 512
+    num_layers: 5
+    dropout: 0.2
+    normalization: "layer"
+
+training:
+  lr: 0.00003
+  optimizer: "AdamW"
+  weight_decay: 0
+  epochs: 1
+  patience: 10
+
+device: cuda
+feature_prop_device: cuda
+keep_data_on_gpu: true
+max_concurrent_clients: 10
+
+results_dir: experiments/results/current/heterophilic/minesweeper/gcn/2-hop
