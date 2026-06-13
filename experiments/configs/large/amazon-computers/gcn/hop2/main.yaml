@@ -1,6 +1,7 @@
 # R7: Amazon Computers — 2-hop variant
 # Same as R7_computers but hop=2
 
+models: [GCN]
 datasets: [Computers]
 num_clients: [10]
 num_rounds: 200
@@ -18,14 +19,14 @@ early_stopping_patience: 10
 
 model_architecture:
   GCN:
-    hidden_dim: 16
+    hidden_dim: 64
     num_layers: 2
     dropout: 0.5
     normalization: "none"
 
 training:
-  lr: 0.5
-  optimizer: "SGD"
+  lr: 0.01
+  optimizer: "Adam"
   weight_decay: 0.0005
   epochs: 3
   patience: 10

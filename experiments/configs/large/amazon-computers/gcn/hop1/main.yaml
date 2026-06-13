@@ -1,6 +1,7 @@
 # R7: Amazon Computers — Same structure as R1 core sweep
 # 4 propagations, 3 betas, 2 hops, 10 seeds, 10 clients
 
+models: [GCN]
 datasets: [Computers]
 num_clients: [10]
 num_rounds: 200
@@ -11,22 +12,22 @@ repetitions: 10
 experiment_seed: 842
 results_dir: experiments/results/R7
 save_results: true
-hop: 1
+hop: 2
 use_wandb: false
 epochs: 3
-early_stopping_patience: 10
+early_stopping_patience: 20
 
 model_architecture:
   GCN:
-    hidden_dim: 16
+    hidden_dim: 64
     num_layers: 2
     dropout: 0.5
     normalization: "none"
 
 training:
-  lr: 0.5
-  optimizer: "SGD"
-  weight_decay: 0.0005
+  lr: 0.01
+  optimizer: "Adam"
+  weight_decay: 0.0005 # 5exp-4
   epochs: 3
   patience: 10
 
@@ -41,3 +42,6 @@ keep_data_on_gpu: true
 adaptive_device: true
 adaptive_time_threshold_sec: 120
 max_concurrent_clients: 10
+
+
+# nohup python -m src.experiments.run --config experiments/configs/large/amazon-computers/gcn/hop1/main.yaml > experiments/logs/R7_amazon_computers_gcn_hop1.log 2>&1 &

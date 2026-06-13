@@ -1,0 +1,44 @@
+# R7 partial rerun — Photo full-graph GCN beta=10000 hop=2
+# Rep 7 failed with transient CUDA OOM (GPU memory fragmentation after 6 reps).
+# All other R7 combos completed 10/10 and will be skipped by the runner.
+
+models: [GCN]
+datasets: [Photo]
+num_clients: [10]
+num_rounds: 200
+beta: [10000]
+data_loading: [full]
+
+repetitions: 10
+experiment_seed: 942
+results_dir: experiments/results/R7
+save_results: true
+hop: 2
+use_wandb: false
+epochs: 3
+early_stopping_patience: 10
+
+model_architecture:
+  GCN:
+    hidden_dim: 64
+    num_layers: 2
+    dropout: 0.5
+    normalization: "none"
+
+training:
+  lr: 0.01
+  optimizer: "Adam"
+  weight_decay: 0.0005
+  epochs: 3
+  patience: 10
+
+num_iterations: 50
+diffusion_t: 0.1
+aggregation: "fedavg_weighted"
+feature_prop_device: cuda
+
+device: cuda
+keep_data_on_gpu: true
+adaptive_device: true
+adaptive_time_threshold_sec: 120
+max_concurrent_clients: 10
