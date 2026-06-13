@@ -973,6 +973,14 @@ def main_experiment(
                         torch.cuda.empty_cache()
                     torch.cuda.empty_cache()
 
+                # Between reps, give Ray worker processes time to fully release
+                # their GPU contexts before new actors are spawned.  Without this
+                # pause, fragmented CUDA memory from the previous rep's workers
+                # can cause a transient OOM during the next rep's actor __init__.
+                if i > 0 and using_cuda_device and torch.cuda.is_available():
+                    time.sleep(5)
+                    torch.cuda.empty_cache()
+
 
                 run_config = {
                     "dataset": dataset_name,

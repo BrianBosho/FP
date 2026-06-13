@@ -88,6 +88,43 @@ def fedgcn_scalars(total_nodes: int,
 
 
 # ============================================================================
+# FedProp COST CALCULATION
+# ============================================================================
+
+def fedprop_scalars(
+    cross_boundary_edges_1hop: int,
+    cross_boundary_edges_2hop: int,
+) -> Dict[str, int]:
+    """FedProp communication costs under the FedGCN feature-scalar convention.
+
+    FedProp imputes missing neighbor features locally via propagation and does
+    NOT exchange raw feature vectors across clients.  Under the FedGCN counting
+    convention (float32 scalar elements), all FedProp variants have feature
+    exchange cost = 0.
+
+    Topology distribution (edge indices needed to build each client's subgraph)
+    is treated as a one-time server-side setup cost counted separately in
+    l1_topology / l2_topology (int32 scalars; same byte-width as float32).
+
+    Args:
+        cross_boundary_edges_1hop: number of cross-client edges in the 1-hop
+            expanded graph (use compute_partition_stats).
+        cross_boundary_edges_2hop: same for 2-hop expansion.
+
+    Returns:
+        dict with keys zero / l1 / l2 (feature cost, always 0) and
+        l1_topology / l2_topology (edge-index int32 scalars, for reference).
+    """
+    return {
+        "zero":         0,
+        "l1":           0,
+        "l2":           0,
+        "l1_topology":  cross_boundary_edges_1hop * 2,
+        "l2_topology":  cross_boundary_edges_2hop * 2,
+    }
+
+
+# ============================================================================
 # FedGAT COST CALCULATION
 # ============================================================================
 
