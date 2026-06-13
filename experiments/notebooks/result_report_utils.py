@@ -170,6 +170,82 @@ def preferred_planetoid(df: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows).reset_index(drop=True)
 
 
+def preferred_current_results(df: pd.DataFrame) -> pd.DataFrame:
+    """Alias with the current-results name; kept separate for notebook readability."""
+    return preferred_planetoid(df)
+
+
+def _summary_filename(directory: Path, root: Path) -> str:
+    if directory.resolve() == root.resolve():
+        return "summary_current_live_preferred.csv"
+    slug = re.sub(r"[^A-Za-z0-9]+", "_", directory.name).strip("_").lower()
+    return f"summary_{slug}_live_preferred.csv"
+
+
+def _summary_directories(root: Path) -> list[Path]:
+    """Directories that should get a live summary CSV.
+
+    Result JSONs live inside per-run leaf directories. For folder-level reporting we
+    summarize the parent containers (hop, model, dataset, family, root) rather than
+    writing a separate summary inside every individual run leaf.
+    """
+    root = Path(root).resolve()
+    dirs = {root}
+    for result_path in root.rglob("results_*.json"):
+        result_path = result_path.resolve()
+        directory = result_path.parent.parent
+        while True:
+            try:
+                directory.relative_to(root)
+            except ValueError:
+                break
+            dirs.add(directory)
+            if directory == root:
+                break
+            directory = directory.parent
+    return sorted(dirs, key=lambda p: (len(p.relative_to(root).parts), str(p)))
+
+
+def write_current_result_summaries(root: Path = CURRENT_RESULTS) -> pd.DataFrame:
+    """Write preferred live summaries for every populated current-results folder.
+
+    Returns a manifest with one row per generated summary. The summary CSVs use the
+    same compact schema consumed by this notebook: one preferred logical row per
+    dataset/model/hop/method/PE/beta/client/config setting.
+    """
+    root = Path(root).resolve()
+    rows = []
+    for directory in _summary_directories(root):
+        raw = load_current_results(directory)
+        preferred = preferred_current_results(raw)
+        if preferred.empty:
+            continue
+
+        summary_path = directory / _summary_filename(directory, root)
+        preferred.to_csv(summary_path, index=False)
+
+        try:
+            rel_dir = directory.relative_to(REPO_ROOT)
+            rel_summary = summary_path.relative_to(REPO_ROOT)
+        except ValueError:
+            rel_dir = directory
+            rel_summary = summary_path
+
+        rows.append(
+            {
+                "folder": str(rel_dir),
+                "summary_csv": str(rel_summary),
+                "logical_rows": len(preferred),
+                "complete_rows": int((preferred["n_reps"] >= 10).sum()),
+                "short_rows": int((preferred["n_reps"] < 10).sum()),
+                "datasets": ", ".join(sorted(map(str, preferred["dataset"].dropna().unique()))),
+                "models": ", ".join(sorted(map(str, preferred["model"].dropna().unique()))),
+            }
+        )
+
+    return pd.DataFrame(rows)
+
+
 def fmt_result(df: pd.DataFrame, dataset: str, model: str, hop: int, method: str, pe: str, beta: int) -> str:
     row = df[
         (df["dataset"] == dataset)
