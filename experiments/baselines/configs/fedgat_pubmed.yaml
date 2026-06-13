@@ -1,0 +1,46 @@
+# FedGAT reference configuration — Pubmed
+#
+# Source: Ambekar et al., "FedGAT" (arXiv 2412.16144)
+#
+# Pubmed differs from Cora/Citeseer in TWO ways:
+#   1. The output layer also uses 8 attention heads (Cora/CS use 1 output head).
+#   2. Learning rate is likely 0.01 not 0.005 (follows original GAT paper for Pubmed).
+#
+# NOTE: Pubmed is NOT in the original FedGCN paper. Any "FedGCN on Pubmed"
+# numbers come from FedGAT running FedGCN under FedGAT's own protocol — cite
+# accordingly and do not attribute to Yao et al.
+
+dataset: Pubmed
+
+partition:
+  method: dirichlet_label
+  beta: [1, 10000]         # 1=non-IID, 10000=IID
+  num_clients_range: [1, 20]
+  num_clients_main: 10
+  num_runs: 10
+
+model:
+  type: GAT
+  num_layers: 2
+  num_heads: 8
+  hidden_dim_per_head: 8   # 8 × 8 = 64 hidden total
+  output_heads: 8          # DIFFERENT from Cora/Citeseer: 8-head output for Pubmed
+  dropout: 0.6
+  attention_approximation:
+    method: chebyshev
+    degree: 16
+
+optimizer:
+  type: Adam
+  lr: 0.01                 # higher than Cora/Citeseer (follows GAT paper Pubmed setting)
+  weight_decay: 0.0005
+
+split:
+  Pubmed:
+    train: 60
+    val: 500
+    test: 1000
+
+communication:
+  exchange: chebyshev_attention_matrices
+  timing: per_round

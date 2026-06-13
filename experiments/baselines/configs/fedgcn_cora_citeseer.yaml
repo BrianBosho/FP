@@ -1,0 +1,56 @@
+# FedGCN reference configuration — Cora and Citeseer
+#
+# Source: Yao et al., "FedGCN: Convergence-Communication Tradeoffs in
+#         Federated Training of Graph Convolutional Networks"
+#         arXiv 2201.12433v7, NeurIPS 2023.
+#
+# This file documents FedGCN's published settings. It is NOT a runnable
+# FedProp config. Use it to verify alignment when constructing comparison tables.
+
+datasets: [Cora, Citeseer]
+
+partition:
+  method: dirichlet_label
+  beta: [1, 100, 10000]   # 1=non-IID, 100=mild, 10000=IID
+  # NOTE: FedGCN does NOT use β=10. Our FedProp non-IID condition (β=10) does
+  # not have a directly comparable FedGCN row. The closest FedGCN non-IID
+  # condition is β=1. This is a protocol mismatch in Table 6 of our draft.
+  num_clients: 10
+  num_runs: 10             # averaged over 10 independent runs
+
+model:
+  type: GCN
+  num_layers: 2
+  # Architecture: "2-layer GCN with Kipf & Welling (2016)'s hyperparameters"
+  # — FedGCN main text, Section 5.1.
+  # Verified from ar5iv HTML (Section 6.1 + Appendix C.2):
+  #   hidden_dim: 16, dropout: 0.5, activation: ReLU (layer 1) / Softmax (layer 2)
+  hidden_dim: 16
+  dropout: 0.5
+  activation: ReLU  # layer 1; Softmax on output layer
+
+optimizer:
+  # Verified from ar5iv HTML (Appendix C.2): SGD, lr=0.5
+  type: SGD
+  lr: 0.5
+  weight_decay: L2_stated_value_not_in_HTML  # numeric value not rendered; FedProp uses 0.0005
+
+training:
+  global_rounds: 300     # verified from ar5iv HTML Appendix C.2
+  local_steps_per_round: 3  # verified from ar5iv HTML Appendix C.2
+
+split:
+  # Planetoid public splits (same as Yang et al. 2016)
+  Cora:
+    train: 140
+    val: 500
+    test: 1000
+  Citeseer:
+    train: 120
+    val: 500
+    test: 1000
+
+communication:
+  hop_variants: [1, 2]
+  exchange: raw_features   # actual node feature vectors, not propagated
+  timing: one_time_setup   # exchanged once before federated training begins

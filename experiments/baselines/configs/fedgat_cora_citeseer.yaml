@@ -1,0 +1,59 @@
+# FedGAT reference configuration — Cora and Citeseer
+#
+# Source: Ambekar et al., "FedGAT: A Privacy-Preserving Federated Approximation
+#         Algorithm for Graph Attention Networks" (arXiv 2412.16144)
+#
+# FedGAT approximates GAT attention coefficients with a Chebyshev polynomial
+# of degree 16, enabling privacy-preserving federated training without sharing
+# raw attention weights.
+
+datasets: [Cora, Citeseer]
+
+partition:
+  method: dirichlet_label
+  beta: [1, 10000]         # 1=non-IID, 10000=IID  (FedGAT does NOT use β=100)
+  num_clients_range: [1, 20]
+  num_clients_main: 10     # primary reported result uses K=10
+  num_runs: 10
+
+model:
+  type: GAT
+  num_layers: 2
+  num_heads: 8
+  hidden_dim_per_head: 8   # 8 heads × 8 features = 64 hidden total
+  output_heads: 1          # single-head output (Cora/Citeseer standard GAT)
+  dropout: 0.6
+  attention_approximation:
+    method: chebyshev
+    degree: 16             # polynomial degree for attention coefficient approx
+
+optimizer:
+  type: Adam
+  lr: 0.005
+  weight_decay: 0.0005
+
+training:
+  # FedGAT does not clearly state global round count; uses early stopping.
+  aggregation: fedavg
+
+split:
+  # Same Planetoid public splits as FedGCN
+  Cora:
+    train: 140
+    val: 500
+    test: 1000
+  Citeseer:
+    train: 120
+    val: 500
+    test: 1000
+
+communication:
+  # FedGAT communicates Chebyshev-approximated attention coefficient matrices
+  # rather than raw attention weights. Cost formula:
+  #   Matrix variant:  4d × Σ_i deg(i)²  scalars
+  #   Vector variant:  3 × 2d × Σ_i deg(i)  scalars
+  # where d = feature_dim, deg(i) = degree of node i.
+  # See src/communication_cost_analysis.py :: fedgat_matrix_scalars /
+  # fedgat_vector_scalars for exact computation.
+  exchange: chebyshev_attention_matrices
+  timing: per_round

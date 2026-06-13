@@ -1,0 +1,38 @@
+# FedGCN reference configuration — OGBN-Arxiv
+#
+# Source: Yao et al., "FedGCN: Convergence-Communication Tradeoffs in
+#         Federated Training of Graph Convolutional Networks" (arXiv 2201.12433)
+#
+# OGBN-Arxiv is the scale-relevant dataset in the FedGCN paper.
+# The appendix references OGB settings (Hu et al. 2020) but does not fully
+# expand the optimizer or schedule — use OGB leaderboard defaults where needed.
+
+dataset: ogbn-arxiv
+
+partition:
+  method: dirichlet_label
+  beta: [1, 100, 10000]   # 1=non-IID, 10000=IID
+  num_clients: 10
+  num_runs: 10
+
+model:
+  type: GCN
+  num_layers: 3            # 3 layers for OGBN-Arxiv (vs 2 for Cora/Citeseer)
+  hidden_dim: 256          # 256 hidden (vs 16 for Cora/Citeseer)
+  normalization: batch     # BatchNorm following OGB protocol
+  dropout: 0.5
+
+optimizer:
+  # Not fully expanded in FedGCN appendix; follows Hu et al. OGB settings.
+  type: Adam               # OGB default for node classification
+  lr: 0.01                 # OGB default
+  weight_decay: 0.0
+
+training:
+  global_rounds: 600       # 600 rounds (vs 300 for Planetoid)
+  local_steps_per_round: null  # not explicitly stated for Arxiv
+
+communication:
+  hop_variants: [1, 2]
+  exchange: raw_features
+  timing: one_time_setup

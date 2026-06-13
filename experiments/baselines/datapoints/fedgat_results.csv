@@ -1,0 +1,25 @@
+Dataset,Clients,Method,Condition,beta,mean accuracy,std,Source,Notes
+Cora,10,Centralised GAT,peak,N/A,0.830,N/A,FedGAT paper Table 1,Peak accuracy only reported for centralised models; no std given
+Cora,10,Centralised GCN,peak,N/A,0.811,N/A,FedGAT paper Table 1,Peak accuracy only reported for centralised models; no std given
+Cora,10,DistGAT,non-IID,1,0.684,0.013,FedGAT paper Table 1 (= our Table 6),DistGAT drops all cross-client edges
+Cora,10,DistGAT,IID,10000,0.645,0.012,FedGAT paper Table 1 (= our Table 6),
+Cora,10,FedGCN,non-IID,1,0.778,0.003,FedGAT paper Table 1 (= our Table 6),FedGCN re-run by Ambekar et al. under FedGAT protocol — NOT from FedGCN original paper
+Cora,10,FedGCN,IID,10000,0.771,0.003,FedGAT paper Table 1 (= our Table 6),FedGCN re-run by Ambekar et al. under FedGAT protocol — NOT from FedGCN original paper
+Cora,10,FedGAT,non-IID,1,0.800,0.005,FedGAT paper Table 1 (= our Table 6),
+Cora,10,FedGAT,IID,10000,0.802,0.003,FedGAT paper Table 1 (= our Table 6),
+Citeseer,10,Centralised GAT,peak,N/A,0.726,N/A,FedGAT paper Table 1,Peak accuracy only
+Citeseer,10,Centralised GCN,peak,N/A,0.700,N/A,FedGAT paper Table 1,Peak accuracy only
+Citeseer,10,DistGAT,non-IID,1,0.664,0.014,FedGAT paper Table 1 (= our Table 6),
+Citeseer,10,DistGAT,IID,10000,0.635,0.007,FedGAT paper Table 1 (= our Table 6),
+Citeseer,10,FedGCN,non-IID,1,0.680,0.002,FedGAT paper Table 1 (= our Table 6),FedGCN re-run by Ambekar et al.
+Citeseer,10,FedGCN,IID,10000,0.682,0.008,FedGAT paper Table 1 (= our Table 6),FedGCN re-run by Ambekar et al.
+Citeseer,10,FedGAT,non-IID,1,0.699,0.004,FedGAT paper Table 1 (= our Table 6),
+Citeseer,10,FedGAT,IID,10000,0.694,0.006,FedGAT paper Table 1 (= our Table 6),
+Pubmed,10,Centralised GAT,peak,N/A,0.790,N/A,FedGAT paper Table 1,Peak accuracy only
+Pubmed,10,Centralised GCN,peak,N/A,0.785,N/A,FedGAT paper Table 1,Peak accuracy only
+Pubmed,10,DistGAT,non-IID,1,0.769,0.010,FedGAT paper Table 1 (= our Table 6),
+Pubmed,10,DistGAT,IID,10000,0.745,0.009,FedGAT paper Table 1 (= our Table 6),
+Pubmed,10,FedGCN,non-IID,1,0.772,0.003,FedGAT paper Table 1 (= our Table 6),FedGCN re-run by Ambekar et al.; Pubmed NOT in original FedGCN paper
+Pubmed,10,FedGCN,IID,10000,0.774,0.002,FedGAT paper Table 1 (= our Table 6),FedGCN re-run by Ambekar et al.; Pubmed NOT in original FedGCN paper
+Pubmed,10,FedGAT,non-IID,1,0.789,0.004,FedGAT paper Table 1 (= our Table 6),
+Pubmed,10,FedGAT,IID,10000,0.787,0.005,FedGAT paper Table 1 (= our Table 6),

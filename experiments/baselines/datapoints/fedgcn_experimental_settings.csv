@@ -1,0 +1,29 @@
+Category,Item,FedGCN (Original Paper),Notes
+Datasets,Cora,Yes,2708 nodes / 5429 edges
+Datasets,Citeseer,Yes,3327 nodes / 4732 edges
+Datasets,OGBN-ArXiv,Yes,169343 nodes / 1166243 edges
+Datasets,OGBN-Products,Yes,2449029 nodes / 61859140 edges
+Datasets,Pubmed,No,Not in FedGCN paper; Pubmed numbers come from Ambekar et al. (FedGAT)
+Architecture - Cora/Citeseer,Model,2-layer GCN,Kipf & Welling (2016) hyperparameters
+Architecture - Cora/Citeseer,Hidden units,16,Standard GCN default
+Architecture - Cora/Citeseer,Activation,ReLU,Standard GCN default
+Architecture - Cora/Citeseer,Dropout,0.5,Standard GCN default
+Architecture - Cora/Citeseer,Optimizer,Adam lr=0.01,Kipf & Welling default; NOTE: document claims SGD lr=0.5 but this is UNVERIFIED — appendix not retrieved
+Architecture - OGBN-ArXiv,Model,3-layer GCN,Hu et al. (2020) hyperparameters
+Architecture - OGBN-Products,Model,2-layer GraphSAGE,Hu et al. (2020) hyperparameters
+Partitioning,Scheme,Dirichlet label distribution Dir(beta),
+Partitioning,IID condition,beta=10000,
+Partitioning,Partial/IID-ish condition,beta=100,
+Partitioning,Non-IID condition,beta=1,NOTE: FedGCN does NOT use beta=10; its non-IID is beta=1 and beta=100
+Clients,Cora/Citeseer/OGBN-ArXiv,10 clients,
+Clients,OGBN-Products,5 clients,Different from other datasets
+Training,Runs averaged,10,
+Training,Rounds - Cora/Citeseer,300,From appendix (UNVERIFIED in main text)
+Training,Local steps per round,3,From appendix (UNVERIFIED in main text)
+Baselines compared,Centralized GCN,Full graph single client (upper bound),
+Baselines compared,Distributed GCN,Scardapane et al. 2020; communicates features+hidden states every round,
+Baselines compared,FedGCN (0-hop),No communication; equivalent to FedGraphNN,
+Baselines compared,BDS-GCN,Wan et al. 2022; randomly samples cross-client edges each round,
+Baselines compared,FedSage+,Zhang et al. 2021; learns linear predictor for missing neighbors; communicates each round,
+Baselines compared,FedGCN (1-hop),Pre-training communication of 1-hop neighbor feature aggregations,
+Baselines compared,FedGCN (2-hop),Pre-training communication of 2-hop neighbor feature aggregations,

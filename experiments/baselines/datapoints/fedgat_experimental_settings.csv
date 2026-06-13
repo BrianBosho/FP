@@ -1,0 +1,37 @@
+Category,Item,FedGAT (Ambekar et al. 2024),Notes
+Datasets,Cora,Yes,2708 nodes / 5429 edges / 7 classes / 1433 features
+Datasets,Citeseer,Yes,3327 nodes / 4732 edges / 6 classes / 3703 features
+Datasets,Pubmed,Yes,19717 nodes / 44338 edges / 3 classes / 500 features
+Datasets,OGBN-ArXiv,No,Not tested in FedGAT
+Datasets,OGBN-Products,No,Not tested in FedGAT
+Dataset splits - Cora,Train,140,Standard Planetoid split
+Dataset splits - Cora,Validation,500,Standard Planetoid split
+Dataset splits - Cora,Test,1000,Standard Planetoid split
+Dataset splits - Citeseer,Train,120,Standard Planetoid split
+Dataset splits - Citeseer,Validation,500,Standard Planetoid split
+Dataset splits - Citeseer,Test,1000,Standard Planetoid split
+Dataset splits - Pubmed,Train,60,Standard Planetoid split
+Dataset splits - Pubmed,Validation,500,Standard Planetoid split
+Dataset splits - Pubmed,Test,1000,Standard Planetoid split
+Architecture,Model,2-layer GAT,Same as centralised GAT (Veličković et al. 2018)
+Architecture,Attention heads (layer 1),8,Standard GAT architecture
+Architecture,Features per head,8,Hidden size = 64 total
+Architecture,Activation,ELU,Standard GAT default
+Architecture,Dropout,0.6,Standard GAT default
+Architecture,Optimizer,Adam,Stated as centralized GAT settings
+Architecture,Learning rate,0.005,Standard GAT default for Cora/Citeseer; NOTE: document claims 0.005 — verify against GAT paper appendix
+Architecture,Weight decay,0.0005,Standard GAT default
+FedGAT-specific,Chebyshev approximation degree,16,Key algorithmic parameter; approximates attention coefficients
+FedGAT-specific,Communication rounds,1 pre-training round,Same design as FedGCN; no per-round feature exchange
+FedGAT-specific,Aggregation protocol,FedAvg,Standard federated averaging
+Partitioning,Scheme,Dirichlet label distribution Dir(beta),Same scheme as FedGCN
+Partitioning,IID condition,beta=10000,Confirmed directly in paper
+Partitioning,Non-IID condition,beta=1,Confirmed directly in paper; NOTE: FedGAT uses beta=1 and beta=10000 only — no beta=10 or beta=100
+Clients,Main results table,10,Stated explicitly
+Clients,Robustness experiments,1 to 20,Varied to show robustness
+Training,Runs averaged,10,Stated explicitly
+Training,Hardware,AWS m5.16xlarge (256 GiB RAM),Stated in paper
+Baselines compared,Centralised GAT,Full graph single client (upper bound),
+Baselines compared,Centralised GCN,Full graph single client (reference),
+Baselines compared,DistGAT,GAT trained dropping all cross-client edges,
+Baselines compared,FedGCN (1-hop),Yao et al. 2023; GCN with pre-training neighbor aggregation,FedGAT imports FedGCN numbers — re-run under FedGAT protocol at beta=1/10000
