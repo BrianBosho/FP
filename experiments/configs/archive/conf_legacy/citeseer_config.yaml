@@ -2,21 +2,21 @@
 # Only dataset-specific settings - everything else inherited from base.yaml
 
 datasets:
-   - Citeseer
+   - Citeseer # cora, pubmed, ogbn_arxiv, ogbn_products, amazon_photo, amazon_computers
 results_dir: results/citeseer
 wandb_project: "FGL7-Citeseer"  # Dataset-specific wandb project
 
 # Citeseer-specific experiment parameters
-num_clients: [10]
-num_rounds: 200
-beta: [1, 10000]
+num_clients: [1]
+num_rounds: 20
+beta: [1]
 lr: 0.5
-data_loading: [full, adjacency, zero_hop, diffusion]
-models: [GCN, GAT]
+data_loading: [zero_hop]
+models: [GCN]
 
 hop: 1
 use_pe: [True]
-repetitions: 3
+repetitions: 1
 
 # Optional: Override model architecture for Cora experiments
 # Uncomment and modify these to experiment with different architectures
