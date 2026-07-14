@@ -1,0 +1,60 @@
+# One-seed, six-method smoke test.  This is intentionally short and CPU-safe;
+# it validates that every primary method can be materialized under the strict
+# one-hop, train-only protocol before any confirmatory run is launched.
+dataset: Cora
+model: GCN
+num_clients: 10
+beta: 1.0
+hop: 1
+use_pe: false
+partition_label_policy: train_only
+fulltraining_flag: false
+aggregation: fedavg_weighted
+evaluation_checkpoint: best_validation
+checkpoint_metric: validation_loss
+
+num_rounds: 1
+epochs: 1
+lr: 0.1
+optimizer: SGD
+decay: 0.0
+momentum: 0.0
+grad_clip_norm: 1.0
+feature_prop_tolerance: 1.0e-6
+feature_prop_relative_tolerance: false
+feature_prop_init_strategy: zero
+
+# Smoke-only propagation settings.  The confirmatory configs below use the
+# same operator definition with the full iteration budget.
+num_iterations: 2
+diffusion_t: 0.1
+alpha: 0.5
+force_chebyshev_for_large_graphs: false
+
+device: cpu
+feature_prop_device: cpu
+fp_max_concurrent: 1
+use_wandb: false
+wandb_mode: disabled
+
+model_architecture:
+  default:
+    hidden_dim: 16
+    num_layers: 2
+    dropout: 0.5
+    normalization: none
+  GCN:
+    hidden_dim: 16
+    num_layers: 2
+    dropout: 0.5
+    normalization: none
+
+sweep:
+  experiment_seed: [0]
+  method:
+    - zero_hop_owned_only
+    - zero_fill_augmented
+    - client_mean_fill_augmented
+    - fedprop_adjacency_v1
+    - fedprop_diffusion_v1
+    - full_features_augmented

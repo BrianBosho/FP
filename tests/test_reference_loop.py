@@ -111,6 +111,27 @@ def test_reference_loop_accepts_mean_aggregation():
     assert result["best_round"] == 2
 
 
+def test_reference_loop_records_explicit_checkpoint_metric():
+    full, clients = _graphs()
+    result = run_reference(
+        full,
+        clients,
+        _config(checkpoint_metric="validation_loss"),
+    )
+    assert result["checkpoint_metric"] == "validation_loss"
+    assert result["metadata"]["protocol"]["checkpoint_metric"] == "validation_loss"
+
+
+def test_reference_loop_rejects_unknown_checkpoint_metric():
+    full, clients = _graphs()
+    try:
+        run_reference(full, clients, _config(checkpoint_metric="test_accuracy"))
+    except ValueError as exc:
+        assert "checkpoint_metric" in str(exc)
+    else:
+        raise AssertionError("unknown checkpoint metric should fail loudly")
+
+
 def test_reference_loop_rejects_unknown_protocol_values():
     full, clients = _graphs()
     try:

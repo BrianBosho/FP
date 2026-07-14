@@ -244,6 +244,11 @@ def run_reference(
     checkpoint = str(config.get("evaluation_checkpoint", "best_validation"))
     if checkpoint not in {"best_validation", "terminal"}:
         raise ValueError("evaluation_checkpoint must be 'best_validation' or 'terminal'")
+    checkpoint_metric = str(config.get("checkpoint_metric", "validation_accuracy"))
+    if checkpoint_metric not in {"validation_accuracy", "validation_loss"}:
+        raise ValueError(
+            "checkpoint_metric must be 'validation_accuracy' or 'validation_loss'"
+        )
 
     run_started = time.perf_counter()
     target = torch.device(device)
@@ -264,6 +269,7 @@ def run_reference(
     rounds_metrics: list[dict[str, Any]] = []
     best_state: dict[str, torch.Tensor] | None = None
     best_accuracy = float("-inf")
+    best_metric = float("inf") if checkpoint_metric == "validation_loss" else float("-inf")
     best_round = 0
     base_training_seed = _seed(config, "client_training_seed")
     training_seconds = 0.0
@@ -303,7 +309,14 @@ def run_reference(
             "client_train_samples": sample_counts,
         }
         rounds_metrics.append(round_metrics)
-        if val_accuracy > best_accuracy:
+        candidate_metric = val_loss if checkpoint_metric == "validation_loss" else val_accuracy
+        is_better = (
+            candidate_metric < best_metric
+            if checkpoint_metric == "validation_loss"
+            else candidate_metric > best_metric
+        )
+        if is_better:
+            best_metric = candidate_metric
             best_accuracy = val_accuracy
             best_round = round_index
             best_state = {name: value.detach().cpu().clone() for name, value in global_model.state_dict().items()}
@@ -339,6 +352,7 @@ def run_reference(
         "epochs": epochs,
         "aggregation": aggregation,
         "evaluation_checkpoint": checkpoint,
+        "checkpoint_metric": checkpoint_metric,
         "best_round": best_round if checkpoint == "best_validation" else rounds,
         "best_validation_accuracy": best_accuracy,
         "validation_loss": final_val_loss,

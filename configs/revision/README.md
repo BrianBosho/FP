@@ -1,0 +1,47 @@
+# Revision launch configs
+
+These files are inputs to the lightweight `run_sweep.py`/`run_tmlr_closure.py`
+wrappers. They use the supported `sweep:` schema; each expanded condition is
+written as one scalar YAML and then passed to `src.fedgnn.simple_cli`.
+
+Validate all files without loading a dataset or starting training:
+
+```bash
+python scripts/validate_revision_configs.py configs/revision/*.yaml
+```
+
+Inspect a launch plan (the default is dry-run):
+
+```bash
+python scripts/run_tmlr_closure.py \
+  --config configs/revision/cora_l1_smoke.yaml \
+  --output "$FEDPROP_HOME/revision/cora_smoke" \
+  --runner-command 'python -m src.fedgnn.simple_cli' \
+  --dry-run
+```
+
+The planned panel is:
+
+| Config | Conditions | Regimes | Seeds |
+| --- | ---: | ---: | ---: |
+| `cora_l1_smoke.yaml` | 6 | beta=1 (smoke) | 1 |
+| `cora_l1_closure.yaml` | 120 | beta=10000, 1 | 10 |
+| `citeseer_l1_closure.yaml` | 120 | beta=10000, 1 | 10 |
+| `pubmed_l1_closure.yaml` | 120 | beta=10000, 1 | 10 |
+| `ogbn_arxiv_l1_closure.yaml` | 60 | beta=10000, 1 | 5 |
+| `pubmed_beta10_diagnostic.yaml` | 60 | beta=10 (optional) | 10 |
+
+The four primary closure files total **420 conditions**. The optional
+`pubmed_beta10_diagnostic.yaml` adds 60 conditions and is deliberately outside
+the primary count.
+
+Every panel condition includes the six primary methods, `hop: 1`, PE off,
+`partition_label_policy: train_only`, `fulltraining_flag: false`, weighted
+FedAvg, best-validation-loss checkpoint restoration, explicit operator parameters,
+and explicit seed expansion. The Arxiv five-seed limit is deliberate and must
+be reported as `n=5` unless a resource pilot justifies expanding it.
+
+The configs currently set W&B off because the simple runner intentionally does
+not import or initialize W&B. A launcher may add optional W&B logging only after
+the run-level logging contract has been verified; these YAMLs must not be
+treated as W&B-tracked evidence in their current form.

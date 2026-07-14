@@ -1,0 +1,498 @@
+"""Run scalar FedProp sweep conditions with optional resource-aware parallelism.
+
+This is a launcher, not part of the experiment core.  It expands the same
+``base``/``sweep`` YAML accepted by :mod:`scripts.run_sweep`, writes one scalar
+configuration per condition, and starts at most ``--max-workers`` processes.
+GPU conditions are admitted only when ``nvidia-smi`` reports a device with at
+least ``--gpu-min-free-mb`` available.  A reserved device is held until that
+condition exits and is exposed through ``CUDA_VISIBLE_DEVICES``.
+
+W&B is opt-in at this boundary.  When ``--wandb-project`` is supplied, one
+W&B run is created *after* each subprocess finishes and receives the resolved
+scalar config, per-round rows from ``metrics.csv``, and final scalar values
+from ``result.json``.  The core runner never imports W&B and remains usable
+without the package or network access.  Use ``--wandb-mode offline`` for a
+local W&B log that can be synced later.
+
+Examples::
+
+    # Inspect the queue without creating files or launching anything.
+    python scripts/run_sweep_parallel.py --config configs/sweeps/cora.yaml \
+        --output experiments/results/cora --dry-run
+
+    # Run two CPU/GPU conditions concurrently; wait for 8 GB free VRAM.
+    python scripts/run_sweep_parallel.py --config configs/sweeps/cora.yaml \
+        --output experiments/results/cora --run --max-workers 2 \
+        --gpu-min-free-mb 8192 --wandb-project TMLR --wandb-mode offline
+
+    # Share one GPU reservation pool across datasets. Outputs are grouped by
+    # config stem (for example closure/cora/... and closure/pubmed/...).
+    python scripts/run_sweep_parallel.py \
+        --config configs/revision/cora_l1_closure.yaml configs/revision/pubmed_l1_closure.yaml \
+        --output experiments/results/closure --run --max-workers 2
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+from dataclasses import dataclass
+import json
+import os
+from pathlib import Path
+import shlex
+import subprocess
+import sys
+import time
+from typing import Any, Mapping, Sequence
+
+import yaml
+
+try:  # Works as ``python scripts/run_sweep_parallel.py`` and as a module.
+    from scripts.run_sweep import _load_yaml, _safe_name, expand_sweep, successful_match
+except ModuleNotFoundError:  # pragma: no cover - exercised by script invocation
+    from run_sweep import _load_yaml, _safe_name, expand_sweep, successful_match
+
+
+@dataclass(frozen=True)
+class GPUState:
+    """A point-in-time GPU memory observation in MiB."""
+
+    index: str
+    free_mb: int
+    total_mb: int | None = None
+    used_mb: int | None = None
+
+
+@dataclass
+class PendingCondition:
+    index: int
+    name: str
+    config: dict[str, Any]
+    run_dir: Path
+    scalar_path: Path
+    study: str | None = None
+
+
+@dataclass
+class ActiveCondition:
+    pending: PendingCondition
+    process: subprocess.Popen
+    stdout_handle: Any
+    stderr_handle: Any
+    gpu_index: str | None
+
+
+def parse_gpu_query(output: str) -> list[GPUState]:
+    """Parse ``nvidia-smi --query-gpu`` CSV output.
+
+    Empty or malformed rows are ignored.  This function is intentionally
+    pure so the scheduler can be tested on CPU-only CI hosts.
+    """
+
+    states: list[GPUState] = []
+    for row in csv.reader(output.splitlines()):
+        values = [value.strip() for value in row]
+        if len(values) < 2:
+            continue
+        try:
+            index = values[0]
+            free_mb = int(float(values[1]))
+            total_mb = int(float(values[2])) if len(values) > 2 and values[2] else None
+            used_mb = int(float(values[3])) if len(values) > 3 and values[3] else None
+        except (TypeError, ValueError):
+            continue
+        if index:
+            states.append(GPUState(index=index, free_mb=free_mb, total_mb=total_mb, used_mb=used_mb))
+    return states
+
+
+def query_gpus() -> list[GPUState]:
+    """Return current GPU memory state, or an empty list if unavailable."""
+
+    try:
+        completed = subprocess.run(
+            [
+                "nvidia-smi",
+                "--query-gpu=index,memory.free,memory.total,memory.used",
+                "--format=csv,noheader,nounits",
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return []
+    if completed.returncode != 0:
+        return []
+    return parse_gpu_query(completed.stdout)
+
+
+def requested_device(config: Mapping[str, Any]) -> str:
+    """Return the scalar config's requested device string."""
+
+    value = config.get("device", "cpu")
+    return str(value).strip().lower()
+
+
+def needs_gpu(config: Mapping[str, Any]) -> bool:
+    """Whether a scalar condition may consume CUDA memory."""
+
+    value = requested_device(config)
+    return value == "auto" or value == "cuda" or value.startswith("cuda:") or value == "gpu" or value.startswith("gpu:")
+
+
+def choose_gpu(
+    config: Mapping[str, Any],
+    states: Sequence[GPUState],
+    reserved: set[str],
+    minimum_free_mb: int,
+) -> str | None:
+    """Choose one currently-free GPU for a condition, if possible."""
+
+    if not needs_gpu(config):
+        return None
+    # Explicitly indexed requests are respected when possible.  Generic
+    # requests are assigned to the device with the most free memory.
+    value = requested_device(config)
+    explicit = value.split(":", 1)[1] if ":" in value else None
+    candidates = [state for state in states if state.index not in reserved and state.free_mb >= minimum_free_mb]
+    if explicit is not None:
+        candidates = [state for state in candidates if state.index == explicit]
+    if not candidates:
+        return None
+    return max(candidates, key=lambda state: state.free_mb).index
+
+
+def _condition_name(index: int, config: Mapping[str, Any], sweep_keys: Sequence[str]) -> str:
+    pieces = [f"run_{index + 1:04d}"]
+    for key in sweep_keys:
+        pieces.append(f"{_safe_name(key)}-{_safe_name(config[key])}")
+    return "_".join(pieces)
+
+
+def _write_scalar_config(path: Path, config: Mapping[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(yaml.safe_dump(dict(config), sort_keys=True), encoding="utf-8")
+
+
+def _numeric(value: Any) -> Any:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return value
+
+
+def _flatten_scalars(value: Any, prefix: str = "", limit: int = 3) -> dict[str, Any]:
+    """Flatten small nested result mappings for W&B summary fields."""
+
+    if limit < 0:
+        return {}
+    if isinstance(value, Mapping):
+        output: dict[str, Any] = {}
+        for key, item in value.items():
+            name = f"{prefix}/{key}" if prefix else str(key)
+            if isinstance(item, Mapping):
+                output.update(_flatten_scalars(item, name, limit - 1))
+            elif isinstance(item, (str, int, float, bool)) or item is None:
+                output[name] = item
+        return output
+    return {prefix: value} if prefix else {}
+
+
+def log_wandb(
+    pending: PendingCondition,
+    *,
+    return_code: int | None,
+    project: str,
+    entity: str | None,
+    mode: str,
+    group: str | None = None,
+) -> None:
+    """Upload one completed scalar result, with a lazy optional import."""
+
+    try:
+        import wandb  # type: ignore
+    except ImportError as exc:
+        raise RuntimeError("W&B logging requested but the 'wandb' package is unavailable") from exc
+
+    result_path = pending.run_dir / "result.json"
+    config_path = pending.run_dir / "config.yaml"
+    metrics_path = pending.run_dir / "metrics.csv"
+    try:
+        result = json.loads(result_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        result = {"status": "missing_result"}
+    try:
+        resolved_config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+        if not isinstance(resolved_config, Mapping):
+            resolved_config = pending.config
+    except (OSError, UnicodeError, yaml.YAMLError):
+        # A process can fail before the output writer creates config.yaml.
+        # Keep the scheduler-level scalar condition available in that case.
+        resolved_config = pending.config
+    run = wandb.init(
+        project=project,
+        entity=entity,
+        mode=mode,
+        group=group,
+        job_type="fedprop",
+        name=f"{pending.study}/{pending.name}" if pending.study else pending.name,
+        config=resolved_config,
+        dir=str(pending.run_dir),
+        reinit="finish_previous",
+    )
+    try:
+        if metrics_path.exists():
+            with metrics_path.open(newline="", encoding="utf-8") as handle:
+                for row in csv.DictReader(handle):
+                    payload = {key: _numeric(value) for key, value in row.items() if key != "round"}
+                    step = row.get("round")
+                    try:
+                        step_value = int(step) if step is not None else None
+                    except ValueError:
+                        step_value = None
+                    if not payload:
+                        continue
+                    if step_value is None:
+                        wandb.log(payload)
+                    else:
+                        wandb.log(payload, step=step_value)
+        summary = _flatten_scalars(result)
+        summary["scheduler/status"] = result.get("status") if isinstance(result, Mapping) else "unknown"
+        summary["scheduler/return_code"] = return_code
+        summary["scheduler/output_dir"] = str(pending.run_dir.resolve())
+        run.summary.update(summary)
+    finally:
+        run.finish()
+
+
+def _build_pending(
+    raw: Mapping[str, Any], output_root: Path, *, study: str | None = None
+) -> list[PendingCondition]:
+    configs = expand_sweep(raw)
+    sweep = raw.get("sweep") or {}
+    sweep_keys = sorted(sweep) if isinstance(sweep, Mapping) else []
+    study_root = output_root / study if study else output_root
+    pending: list[PendingCondition] = []
+    for index, config in enumerate(configs):
+        name = _condition_name(index, config, sweep_keys)
+        pending.append(
+            PendingCondition(
+                index=index,
+                name=name,
+                config=dict(config),
+                run_dir=study_root / name,
+                scalar_path=study_root / ".sweep_configs" / f"{index + 1:04d}.yaml",
+                study=study,
+            )
+        )
+    return pending
+
+
+def _start_condition(
+    pending: PendingCondition,
+    *,
+    command_prefix: Sequence[str],
+    gpu_index: str | None,
+) -> ActiveCondition:
+    _write_scalar_config(pending.scalar_path, pending.config)
+    pending.run_dir.mkdir(parents=True, exist_ok=True)
+    stdout_handle = (pending.run_dir / "process.stdout.log").open("w", encoding="utf-8")
+    stderr_handle = (pending.run_dir / "process.stderr.log").open("w", encoding="utf-8")
+    command = list(command_prefix) + [
+        "--config",
+        str(pending.scalar_path),
+        "--output",
+        str(pending.run_dir),
+    ]
+    environment = os.environ.copy()
+    # An explicitly indexed request (cuda:1/gpu:1) already addresses the
+    # physical index and must not be remapped to local cuda:0 by visibility.
+    # Generic cuda/auto requests are safely isolated to the selected device.
+    if gpu_index is not None and ":" not in requested_device(pending.config):
+        environment["CUDA_VISIBLE_DEVICES"] = str(gpu_index)
+    process = subprocess.Popen(command, stdout=stdout_handle, stderr=stderr_handle, env=environment)
+    return ActiveCondition(pending, process, stdout_handle, stderr_handle, gpu_index)
+
+
+def run_parallel_sweep(
+    config_path: str | Path | Sequence[str | Path],
+    output_root: str | Path,
+    *,
+    command: str | None = None,
+    dry_run: bool = False,
+    resume: bool = True,
+    keep_going: bool = False,
+    max_workers: int = 1,
+    gpu_min_free_mb: int = 0,
+    poll_seconds: float = 10.0,
+    wandb_project: str | None = None,
+    wandb_entity: str | None = None,
+    wandb_mode: str = "offline",
+    wandb_group: str | None = None,
+) -> int:
+    """Execute a bounded sweep and return a process-style exit code."""
+
+    if max_workers < 1:
+        raise ValueError("max_workers must be at least 1")
+    if gpu_min_free_mb < 0:
+        raise ValueError("gpu_min_free_mb must be non-negative")
+    if poll_seconds <= 0:
+        raise ValueError("poll_seconds must be positive")
+    if isinstance(config_path, (str, Path)):
+        config_paths = [config_path]
+    else:
+        config_paths = list(config_path)
+    if not config_paths:
+        raise ValueError("at least one sweep config path is required")
+    root = Path(output_root)
+    pending: list[PendingCondition] = []
+    seen_studies: set[str] = set()
+    multi_config = len(config_paths) > 1
+    for path in config_paths:
+        raw = _load_yaml(path)
+        study = _safe_name(Path(path).stem) if multi_config else None
+        if study is not None and study in seen_studies:
+            raise ValueError(f"duplicate config stem for multi-config sweep: {study!r}")
+        if study is not None:
+            seen_studies.add(study)
+        pending.extend(_build_pending(raw, root, study=study))
+    if dry_run:
+        for item in pending:
+            label = f"{item.study}/" if item.study else ""
+            print(f"[{label}{item.index + 1}/{len(pending)}] {item.name}")
+            print("  device:", requested_device(item.config), "gpu:", needs_gpu(item.config))
+            print("  config:", json.dumps(item.config, sort_keys=True, default=str))
+        return 0
+
+    root.mkdir(parents=True, exist_ok=True)
+    command_prefix = (
+        shlex.split(command)
+        if command is not None
+        else [sys.executable, "-m", "src.fedgnn.simple_cli"]
+    )
+    if not command_prefix:
+        raise ValueError("runner command cannot be empty")
+
+    queue = [item for item in pending if not (resume and successful_match(item.run_dir, item.config))]
+    skipped = len(pending) - len(queue)
+    if skipped:
+        print(f"SKIP {skipped} matching successful condition(s)", flush=True)
+    active: list[ActiveCondition] = []
+    reserved: set[str] = set()
+    failures = 0
+    stop_launching = False
+
+    while queue or active:
+        launched = False
+        while queue and len(active) < max_workers and not stop_launching:
+            # Scan the queue so an unavailable GPU condition does not block
+            # unrelated CPU conditions that can use an open worker slot.
+            states = query_gpus() if any(needs_gpu(item.config) for item in queue) else []
+            selected_index: int | None = None
+            gpu_index: str | None = None
+            for index, candidate in enumerate(queue):
+                candidate_gpu = choose_gpu(candidate.config, states, reserved, gpu_min_free_mb)
+                if needs_gpu(candidate.config) and candidate_gpu is None:
+                    continue
+                selected_index = index
+                gpu_index = candidate_gpu
+                break
+            if selected_index is None:
+                break
+            candidate = queue.pop(selected_index)
+            active_item = _start_condition(candidate, command_prefix=command_prefix, gpu_index=gpu_index)
+            active.append(active_item)
+            if gpu_index is not None:
+                reserved.add(gpu_index)
+            print(f"RUN  {candidate.name} ({candidate.index + 1}/{len(pending)}) gpu={gpu_index or 'none'}", flush=True)
+            launched = True
+
+        completed: list[ActiveCondition] = []
+        remaining: list[ActiveCondition] = []
+        for item in active:
+            code = item.process.poll()
+            if code is None:
+                remaining.append(item)
+                continue
+            item.stdout_handle.close()
+            item.stderr_handle.close()
+            if item.gpu_index is not None:
+                reserved.discard(item.gpu_index)
+            completed.append(item)
+            if code:
+                failures += 1
+                print(f"FAIL {item.pending.name} (exit {code})", file=sys.stderr, flush=True)
+                if not keep_going:
+                    stop_launching = True
+            else:
+                print(f"DONE {item.pending.name}", flush=True)
+            if wandb_project:
+                try:
+                    log_wandb(item.pending, return_code=code, project=wandb_project, entity=wandb_entity, mode=wandb_mode, group=wandb_group)
+                except Exception as exc:
+                    print(f"W&B logging failed for {item.pending.name}: {exc}", file=sys.stderr, flush=True)
+        active = remaining
+
+        if not launched and not completed:
+            if not active and queue and stop_launching:
+                break
+            # This also covers an all-GPU queue while every device is below
+            # the free-memory threshold.  Avoid a tight polling loop that
+            # would itself waste CPU while waiting for a device.
+            if queue:
+                time.sleep(poll_seconds)
+
+    if stop_launching and queue:
+        print(f"NOT RUN {len(queue)} condition(s) after failure", file=sys.stderr)
+    return 1 if failures else 0
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--config",
+        required=True,
+        nargs="+",
+        help="One or more YAML sweep configs; multiple configs share one scheduler",
+    )
+    parser.add_argument("--output", required=True, help="Root directory for condition outputs")
+    parser.add_argument("--runner-command", default=None, help="Override scalar runner command")
+    parser.add_argument("--max-workers", type=int, default=1)
+    parser.add_argument("--gpu-min-free-mb", type=int, default=0)
+    parser.add_argument("--poll-seconds", type=float, default=10.0)
+    parser.add_argument("--wandb-project", help="Enable W&B logging for completed conditions")
+    parser.add_argument("--wandb-entity")
+    parser.add_argument("--wandb-group")
+    parser.add_argument("--wandb-mode", choices=("offline", "online", "disabled"), default="offline")
+    parser.add_argument("--dry-run", action="store_true", help="Print conditions without creating files")
+    parser.add_argument("--run", action="store_true", help="Execute conditions (default is dry-run)")
+    parser.add_argument("--no-resume", action="store_true")
+    parser.add_argument("--keep-going", action="store_true")
+    args = parser.parse_args(argv)
+    if args.wandb_project and args.wandb_mode == "disabled":
+        parser.error("--wandb-project cannot be combined with --wandb-mode disabled")
+    return run_parallel_sweep(
+        args.config,
+        args.output,
+        command=args.runner_command,
+        dry_run=not args.run,
+        resume=not args.no_resume,
+        keep_going=args.keep_going,
+        max_workers=args.max_workers,
+        gpu_min_free_mb=args.gpu_min_free_mb,
+        poll_seconds=args.poll_seconds,
+        wandb_project=args.wandb_project,
+        wandb_entity=args.wandb_entity,
+        wandb_mode=args.wandb_mode,
+        wandb_group=args.wandb_group,
+    )
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

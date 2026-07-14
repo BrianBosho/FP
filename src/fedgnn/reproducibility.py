@@ -359,6 +359,10 @@ def collect_reproducibility_metadata(
             "feature_formula": "sum communicated nodes * feature_dim * element_size",
         })
     if config is not None:
+        metadata["protocol"] = {
+            "evaluation_checkpoint": config.get("evaluation_checkpoint", "best_validation"),
+            "checkpoint_metric": config.get("checkpoint_metric", "validation_accuracy"),
+        }
         metadata["config_seed_fields"] = {
             key: int(value) for key, value in config.items()
             if key.endswith("_seed") and isinstance(value, int) and not isinstance(value, bool)

@@ -62,6 +62,7 @@ _SIMPLE_ALLOWED_KEYS = frozenset(
         "feature_prop_device",
         "aggregation",
         "evaluation_checkpoint",
+        "checkpoint_metric",
         "partition_label_policy",
         "fulltraining_flag",
         "use_pe",
@@ -254,6 +255,9 @@ def _resolve_config(raw: Mapping[str, Any]) -> dict[str, Any]:
             "device": str(config.get("device", "cpu")),
             "aggregation": str(config.get("aggregation", "fedavg_weighted")),
             "evaluation_checkpoint": str(config.get("evaluation_checkpoint", "best_validation")),
+            "checkpoint_metric": str(
+                config.get("checkpoint_metric", "validation_accuracy")
+            ),
             # The new paper path must not silently use validation/test labels
             # when constructing Dirichlet client assignments. Legacy callers
             # retain their explicit all_nodes configuration separately.
@@ -268,6 +272,11 @@ def _resolve_config(raw: Mapping[str, Any]) -> dict[str, Any]:
             ),
         }
     )
+
+    if config["checkpoint_metric"] not in {"validation_accuracy", "validation_loss"}:
+        raise ValueError(
+            "checkpoint_metric must be 'validation_accuracy' or 'validation_loss'"
+        )
 
     seed = config.get("experiment_seed", 0)
     for field in (
