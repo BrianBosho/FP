@@ -1,12 +1,20 @@
-........................................................................ [ 98%]
-.                                                                        [100%]
+FedProp A0 baseline transcript
+Date: 2026-07-14
+Commit baseline: 907e06f (reorg/experiments-configs-results, synchronized with origin)
+Current verification also includes the A3-A8 bounded changes in the working tree.
+Environment: /home/bosho/.conda/envs/fedgnn/bin/python
+Command: python -m pytest -q
+Collection: 193 tests
+Result: PASS (exit code 0)
+
+....................................                                     [ 41%]
+........................................................................ [ 82%]
+..............................                                           [100%]
 =============================== warnings summary ===============================
 ../../../.conda/envs/fedgnn/lib/python3.12/site-packages/torch_geometric/llm/utils/backend_utils.py:26
-  /home/bosho/.conda/envs/fedgnn/lib/python3.12/site-packages/torch_geometric/llm/utils/backend_utils.py:26: DeprecationWarning: `torch_geometric.distributed` has been deprecated since 2.7.0 and will no longer be maintained. For distributed training, refer to our tutorials on distributed training at https://pytorch-geometric.readthedocs.io/en/latest/tutorial/distributed.html or cuGraph examples at https://github.com/rapidsai/cugraph-gnn/tree/main/python/cugraph-pyg/cugraph_pyg/examples
-    from torch_geometric.distributed import (
+  DeprecationWarning: torch_geometric.distributed has been deprecated since 2.7.0.
 
 tests/test_reconstruction_runner.py::test_propagation_document_records_effective_method
-  /home/bosho/.conda/envs/fedgnn/lib/python3.12/site-packages/torch_sparse/matmul.py:97: UserWarning: Sparse CSR tensor support is in beta state. If you miss a functionality in the sparse tensor support, please submit a feature request to https://github.com/pytorch/pytorch/issues. (Triggered internally at ../aten/src/ATen/SparseCsrTensorImpl.cpp:53.)
-    C = torch.sparse.mm(A, B)
+  UserWarning: Sparse CSR tensor support is in beta state.
 
--- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+The warnings did not cause test failures.

@@ -1,0 +1,29 @@
+FedProp A0 one-round CPU smoke
+Date: 2026-07-14
+Code commit: 907e06f
+Environment: /home/bosho/.conda/envs/fedgnn/bin/python
+Command:
+  FEDPROP_HOME=/tmp/fedprop-a0-store fedprop run configs/studies/cora_smoke.yaml --home /tmp/fedprop-a0-store
+
+The legacy `python -m src.fedgnn.experiments.run_experiments` entry point was
+intentionally rejected by the legacy-run guard. The supported `fedprop` CLI ran
+one Cora / GCN / zero_hop_owned_only condition with one client, one round, one
+local epoch, and CPU preprocessing/training.
+
+Observed output:
+
+  Planned 1 atomic run(s)
+  RUN cora_smoke-29f135689dab86c4 (1/1)
+  [Server] Aggregation strategy: fedavg_weighted
+  Client 0: Using full-batch training for Cora dataset
+  [Checkpoint] Restoring best validation model weights from round 0
+  Client test acc (macro): 0.2510
+  Client test acc (micro): 0.2510
+  Global test acc (full_graph): 0.251
+  succeeded: /tmp/fedprop-a0-store/runs/cora_smoke/cora_smoke-29f135689dab86c4
+
+The completed manifest reported `status: succeeded`, `exit_code: 0`,
+`rounds_executed: 1`, `evaluation_checkpoint: best_validation`, and complete
+split, partition, graph, and model-initialization hashes. The run used the
+resolved six-field seed bundle, `aggregation: fedavg_weighted`, and
+`partition_label_policy: all_nodes`.
