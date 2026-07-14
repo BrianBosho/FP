@@ -241,4 +241,6 @@ def main():
 
 
 if __name__ == "__main__":
+    from src.fedgnn.experiments.legacy_guard import check_legacy_run_allowed
+    check_legacy_run_allowed()
     main()

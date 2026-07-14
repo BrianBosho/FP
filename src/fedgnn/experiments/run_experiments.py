@@ -913,6 +913,8 @@ def create_example_config(output_path="experiment_config_example.yaml"):
     print(f"Example configuration file created at: {output_path}")
 
 if __name__ == "__main__":
+    from src.fedgnn.experiments.legacy_guard import check_legacy_run_allowed
+    check_legacy_run_allowed()
     args = parse_arguments()
     
     # Generate example config file if requested
