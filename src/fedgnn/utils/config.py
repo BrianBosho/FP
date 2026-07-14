@@ -16,6 +16,7 @@ _KNOWN_TOP_LEVEL_KEYS: frozenset[str] = frozenset({
     "num_rounds", "epochs", "lr", "optimizer", "decay", "repetitions",
     "early_stopping_patience", "log_per_round", "log_global_test_per_round",
     "fulltraining_flag", "experiment_seed", "partition_seed",
+    "role",
     # Aggregation / BN
     "aggregation", "bn_fl_strategy",
     # Data / features
@@ -87,7 +88,7 @@ def _normalize_training_config(cfg: DictConfig) -> DictConfig:
 
 
 def validate_config_keys(cfg: DictConfig, source: str = "") -> list[str]:
-    """Warn about top-level keys that look like misspellings or unknown options.
+    """Reject top-level keys that look like misspellings or unknown options.
 
     Returns the list of unknown keys, raising a ValueError for strict enforcement.
     """
@@ -127,7 +128,7 @@ def load_config(config_path: str) -> DictConfig:
     # Merge configurations (specific config overrides base)
     merged_config = OmegaConf.merge(base_config, specific_config)
 
-    # Warn about unknown keys from the experiment-specific YAML
+    # Reject unknown keys from the experiment-specific YAML.
     validate_config_keys(specific_config, source=str(config_path_abs))
 
     return _normalize_training_config(merged_config)

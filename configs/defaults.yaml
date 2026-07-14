@@ -1,0 +1,47 @@
+# Canonical, path-independent defaults for the `fedprop` experiment CLI.
+num_rounds: 10
+epochs: 3
+lr: 0.5
+optimizer: SGD
+decay: 0.0005
+early_stopping_patience: 10
+aggregation: mean
+bn_fl_strategy: average
+partition_label_policy: train_only
+evaluation_checkpoint: best_validation
+fulltraining_flag: false
+
+use_pe: false
+pe_r: 64
+pe_P: 16
+normalize: qr
+num_iterations: 80
+diffusion_t: 1.0
+alpha: 0.5
+
+device: auto
+feature_prop_device: cpu
+max_concurrent_clients: 1
+use_minibatch: false
+use_amp: false
+grad_clip_norm: 1.0
+keep_data_on_gpu: false
+log_per_round: true
+log_global_test_per_round: false
+debug: false
+
+use_wandb: false
+wandb_mode: disabled
+
+model_architecture:
+  default:
+    hidden_dim: 16
+    num_layers: 2
+    dropout: 0.5
+    normalization: none
+    activation: relu
+  GCN:
+    hidden_dim: 16
+    num_layers: 2
+    dropout: 0.5
+    normalization: none

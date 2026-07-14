@@ -126,8 +126,10 @@ def save_results_to_csv(results, filename="results.csv"):
         results_df.to_csv(custom_filename)
         print(f"Training CSV results saved to {custom_filename}")
 
-        # Also save to the default location for backward compatibility
-        results_df.to_csv(filename)
+        # Canonical runs must not dirty the source checkout. Legacy entrypoints
+        # retain their historical root-level copy for compatibility.
+        if os.environ.get("FEDPROP_CANONICAL_RUN") != "1":
+            results_df.to_csv(filename)
     else:
         # Original behavior
         results_df = pd.DataFrame(results)

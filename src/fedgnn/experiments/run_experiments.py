@@ -59,7 +59,12 @@ def parse_arguments():
     parser.add_argument('--repetitions', type=int, help='Number of repetitions for each experiment')
     parser.add_argument('--ray_port', type=int, help='Ray port for distributed execution')
     parser.add_argument('--use_pe', type=lambda x: x.lower() == 'true', help='Enable positional encoding (true/false)')
-    parser.add_argument('--role', type=str, choices=['confirmatory', 'reproduction', 'benchmark'], help='Experiment role for validation')
+    parser.add_argument(
+        '--role',
+        type=str,
+        choices=['smoke', 'exploratory', 'confirmatory', 'reproduction', 'benchmark'],
+        help='Experiment role for validation',
+    )
     return parser.parse_args()
 
 def load_yaml_config(config_path):
@@ -327,13 +332,38 @@ def save_summary_results(summary_rows, all_results, results_dir, summary_dir, co
 
 
 def _atomic_write_json(path, obj):
+    import tempfile
     from pathlib import Path
+
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_suffix(p.suffix + ".tmp")
-    with open(tmp, 'w') as f:
-        json.dump(obj, f, indent=2, default=str)
-    tmp.replace(p)
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=p.parent,
+            prefix=f".{p.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as f:
+            tmp_path = Path(f.name)
+            json.dump(obj, f, indent=2, default=str)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, p)
+        # Persist the rename itself where the platform supports directory fsync.
+        try:
+            dir_fd = os.open(p.parent, os.O_RDONLY)
+            try:
+                os.fsync(dir_fd)
+            finally:
+                os.close(dir_fd)
+        except OSError:
+            pass
+    finally:
+        if tmp_path is not None and tmp_path.exists():
+            tmp_path.unlink()
 
 
 def run_experiments(args):
@@ -412,8 +442,8 @@ def run_experiments(args):
     if getattr(args, "role", None) is not None:
         cfg["role"] = args.role
 
-    valid_roles = ["confirmatory", "reproduction", "benchmark"]
-    role = cfg.get("role", "benchmark")
+    valid_roles = ["smoke", "exploratory", "confirmatory", "reproduction", "benchmark"]
+    role = cfg.get("role", "exploratory")
     if role not in valid_roles:
         raise ValueError(f"Invalid role '{role}'. Must be one of {valid_roles}")
     cfg["role"] = role
@@ -439,11 +469,6 @@ def run_experiments(args):
     datasets = as_list(cfg["datasets"])
     data_loading_options = as_list(cfg["data_loading"])
     
-    if role == "confirmatory":
-        required_methods = {"zero_hop", "zero_fill", "client_mean", "adjacency", "diffusion", "full"}
-        if not required_methods.issubset(set(data_loading_options)):
-            raise ValueError(f"Confirmatory role requires all 6 primary methods: {required_methods}. Found: {data_loading_options}")
-            
     model_types = as_list(cfg["models"])
     num_iterations_values = as_list(cfg.get("num_iterations", [80]))
     diffusion_t_values = as_list(cfg.get("diffusion_t", [1.0]))
@@ -667,6 +692,11 @@ def run_experiments(args):
                                                         "hop": hop,
                                                         "use_pe": effective_use_pe,
                                                     },
+                                                    effective_config=(
+                                                        OmegaConf.to_container(training_cfg, resolve=True)
+                                                        if OmegaConf.is_config(training_cfg)
+                                                        else dict(training_cfg)
+                                                    ),
                                                 )
                                                 try:
                                                     _ledger.append(_packet)
@@ -833,7 +863,7 @@ def run_experiments(args):
                                                 except Exception:
                                                     pass
 
-
+                                                if save_results:
                                                     txt_filepath = os.path.join(exp_dir, f"results_{experiment_name}_{timestamp}.txt")
                                                     with open(txt_filepath, 'w') as f:
                                                         f.write(output)

@@ -1,4 +1,5 @@
 import pytest
+import numpy as np
 import torch
 from torch_geometric.data import Data
 from src.fedgnn.data.partitioning import reset_subgraph_features2
@@ -54,28 +55,63 @@ def test_reset_subgraph_features_imputations():
     assert torch.allclose(res_full.x[2], torch.tensor([5.0, 6.0]))  # keeps original full features
     assert res_full.train_mask[2].item() is False  # no label leakage (fulltraining_flag=False)
 
-def test_partition_label_policy():
+def _numpy_rng_states_equal(left, right):
+    return (
+        left[0] == right[0]
+        and np.array_equal(left[1], right[1])
+        and left[2:] == right[2:]
+    )
+
+
+def test_train_only_partition_ignores_held_out_labels_and_global_numpy_rng():
     from src.fedgnn.data.partitioning import partition_data
-    # Create simple data
-    x = torch.tensor([[1.0], [2.0], [3.0], [4.0]], dtype=torch.float)
-    y = torch.tensor([0, 0, 1, 1], dtype=torch.long)
-    edge_index = torch.tensor([[0, 1, 1, 2, 2, 3],
-                               [1, 0, 2, 1, 3, 2]], dtype=torch.long)
-    # Node 0, 1, 2 are train nodes, Node 3 is a validation node connected to Node 2.
-    train_mask = torch.tensor([True, True, True, False], dtype=torch.bool)
-    val_mask = torch.tensor([False, False, False, True], dtype=torch.bool)
-    test_mask = torch.tensor([False, False, False, False], dtype=torch.bool)
-    data = Data(x=x, y=y, edge_index=edge_index, train_mask=train_mask, val_mask=val_mask, test_mask=test_mask)
-    
-    # 1. Default (all_nodes)
-    config_all = {"partition_label_policy": "all_nodes", "partition_seed": 42}
-    clients_data_all, _, _ = partition_data(data, num_clients=2, beta=1.0, device="cpu", hop=0, config=config_all)
-    assert len(clients_data_all) == 2
-    
-    # 2. Train Only (train_only)
+
+    num_nodes = 12
+    x = torch.arange(num_nodes, dtype=torch.float).unsqueeze(1)
+    y = torch.tensor([0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 3, 3], dtype=torch.long)
+    undirected_edges = []
+    for node in range(num_nodes - 1):
+        undirected_edges.extend(((node, node + 1), (node + 1, node)))
+    edge_index = torch.tensor(undirected_edges, dtype=torch.long).t().contiguous()
+    train_mask = torch.tensor([True] * 8 + [False] * 4, dtype=torch.bool)
+    val_mask = torch.tensor([False] * 8 + [True, True, False, False], dtype=torch.bool)
+    test_mask = torch.tensor([False] * 10 + [True, True], dtype=torch.bool)
+    data = Data(
+        x=x,
+        y=y,
+        edge_index=edge_index,
+        train_mask=train_mask,
+        val_mask=val_mask,
+        test_mask=test_mask,
+    )
     config_train = {"partition_label_policy": "train_only", "partition_seed": 42}
-    clients_data_train, _, _ = partition_data(data, num_clients=2, beta=1.0, device="cpu", hop=0, config=config_train)
-    assert len(clients_data_train) == 2
+
+    np.random.seed(2026)
+    rng_before = np.random.get_state()
+    _, _, splits_original = partition_data(
+        data, num_clients=2, beta=1.0, device="cpu", hop=0, config=config_train
+    )
+    rng_after = np.random.get_state()
+    assert _numpy_rng_states_equal(rng_before, rng_after)
+
+    held_out_permuted = data.clone()
+    held_out_permuted.y = data.y.clone()
+    held_out_permuted.y[~train_mask] = torch.tensor([99, 98, 97, 96])
+    _, _, splits_permuted = partition_data(
+        held_out_permuted,
+        num_clients=2,
+        beta=1.0,
+        device="cpu",
+        hop=0,
+        config=config_train,
+    )
+    _, _, splits_repeated = partition_data(
+        data, num_clients=2, beta=1.0, device="cpu", hop=0, config=config_train
+    )
+
+    assert splits_original == splits_permuted
+    assert splits_original == splits_repeated
+    assert sorted(node for split in splits_original for node in split) == list(range(num_nodes))
 
 def test_paired_conditions_invariants():
     import copy

@@ -67,18 +67,21 @@ def label_dirichlet_partition(labels: np.ndarray, N: int, K: int, n_parties: int
               historical behavior.  Use ``None`` for fedgraph-style ambient
               NumPy RNG partitioning.
     """
-    min_require_size = max(1, min(10, N // (n_parties * K)))
+    classes = np.unique(labels)
+    effective_k = max(1, len(classes))
+    min_require_size = max(1, min(10, N // (n_parties * effective_k)))
     split_data_indexes = []
-    if seed is not None:
-        np.random.seed(int(seed))
+    # A supplied seed must never alter process-global NumPy state. ``None`` is
+    # retained only for the explicitly requested legacy ambient-RNG behavior.
+    rng = np.random.RandomState(int(seed)) if seed is not None else np.random
 
     max_attempts = 1000
     for _ in range(max_attempts):
         idx_batch = [[] for _ in range(n_parties)]
-        for k in range(K):
+        for k in classes:
             idx_k = np.where(labels == k)[0]
-            np.random.shuffle(idx_k)
-            proportions = np.random.dirichlet(np.repeat(beta, n_parties))
+            rng.shuffle(idx_k)
+            proportions = rng.dirichlet(np.repeat(beta, n_parties))
             proportions = np.array(
                 [p * (len(idx_j) < N / n_parties) for p, idx_j in zip(proportions, idx_batch)]
             )
@@ -91,7 +94,7 @@ def label_dirichlet_partition(labels: np.ndarray, N: int, K: int, n_parties: int
             break
 
     for j in range(n_parties):
-        np.random.shuffle(idx_batch[j])
+        rng.shuffle(idx_batch[j])
         split_data_indexes.append(idx_batch[j])
     return split_data_indexes
 
@@ -427,7 +430,7 @@ def partition_data(data: Data, num_clients: int, beta: float, device, hop: int =
         train_labels = data.y.cpu()[train_indices].numpy()
         
         # Dirichlet partitioning on train nodes
-        K_classes = len(np.unique(data.y.cpu().numpy()))
+        K_classes = len(np.unique(train_labels))
         train_splits = label_dirichlet_partition(
             train_labels, len(train_indices), K_classes, num_clients, beta, seed=partition_seed
         )
@@ -471,7 +474,14 @@ def partition_data(data: Data, num_clients: int, beta: float, device, hop: int =
                     node_to_client[node] = int(local_rng.randint(0, num_clients))
             
             if disconnected_count > 0:
-                print(f"WARNING: {disconnected_count} val/test nodes were disconnected from all training nodes and assigned randomly to clients.")
+                import warnings
+
+                warnings.warn(
+                    f"{disconnected_count} validation/test nodes were disconnected "
+                    "from all training nodes and assigned with the partition-local RNG.",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
                     
             # Reconstruct splits including val/test nodes
             split_data_indexes = [[] for _ in range(num_clients)]

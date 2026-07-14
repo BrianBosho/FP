@@ -1,0 +1,38 @@
+schema_version: 1
+study_id: six_method_smoke
+study_type: downstream
+role: smoke
+base_config: configs/defaults.yaml
+
+protocol:
+  required_methods:
+    - zero_hop_owned_only
+    - zero_fill_augmented
+    - client_mean_fill_augmented
+    - fedprop_adjacency_v1
+    - fedprop_diffusion_v1
+    - full_features_augmented
+
+matrix:
+  dataset: [Cora]
+  method:
+    - zero_hop_owned_only
+    - zero_fill_augmented
+    - client_mean_fill_augmented
+    - fedprop_adjacency_v1
+    - fedprop_diffusion_v1
+    - full_features_augmented
+  model: [GCN]
+  num_clients: [2]
+  beta: [1.0]
+  hop: [1]
+  seed: [0]
+
+overrides:
+  num_rounds: 1
+  epochs: 1
+  early_stopping_patience: 2
+  num_iterations: 2
+  device: cpu
+  feature_prop_device: cpu
+  max_concurrent_clients: 1

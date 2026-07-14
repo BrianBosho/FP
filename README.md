@@ -1,24 +1,36 @@
-# Federated Graph Neural Networks (Federated-GNN)
+# FedProp
 
 This repository contains code for running Federated Learning experiments with Graph Neural Networks (GNNs). It allows you to train GNN models in a federated setting across multiple clients and evaluate their performance.
 
-## Quick Start
+## Quick start
 
 ```bash
-# 1. Install dependencies
-pip install -r requirements.txt
+# Install the tested runtime, then the command.
+python -m pip install -r requirements.txt
+python -m pip install -e . --no-deps
 
-# 2. Run experiment with Cora dataset
-python -m src.experiments.run_experiments --config conf/cora_config.yaml
+# Keep all generated data outside this checkout.
+export FEDPROP_HOME="$HOME/lab/experiment_store/fedprop"
 
-# 3. View results in runs/experiments/ (default) or your configured results_dir
+# Validate, inspect, run, and find the result.
+fedprop doctor
+fedprop plan configs/studies/cora_smoke.yaml
+fedprop run configs/studies/cora_smoke.yaml
+fedprop runs --study cora_smoke
 ```
 
-That's it! The experiment will train a federated GNN model and save results automatically.
+Repeating the same `fedprop run` command verifies and skips existing successful
+runs. Each atomic run saves requested/resolved configuration, streamed metrics,
+logs, summary, checksums, and provenance under
+`$FEDPROP_HOME/runs/<study>/<run_id>/`.
 
-For publication-oriented runs, start from `conf/publication.yaml`. It keeps
-legacy defaults separate while enabling weighted FedAvg, explicit seeding,
-FedBN, global preprocessing checks, and large-graph stability guards.
+For the storage and schema contract, see
+[`docs/experiment_workflow.md`](docs/experiment_workflow.md) and
+[`docs/result_schema.md`](docs/result_schema.md).
+
+The old `src.experiments.*` and `src.fedgnn.experiments.run_*` launchers are
+locked for new work. They remain only for historical recovery and compatibility
+tests; do not use them for new manuscript evidence.
 
 ## Overview
 
@@ -36,7 +48,7 @@ Features:
 ## Installation
 
 ### Prerequisites
-- Python 3.7+
+- Python 3.10+
 - PyTorch
 - PyTorch Geometric
 - Ray (for distributed computing)
@@ -57,7 +69,12 @@ Those extensions need wheels matching your PyTorch/CUDA build; if pip attempts
 to compile them locally, install from the matching wheel index at
 https://data.pyg.org/whl/.
 
-## Running Experiments
+## Legacy experiment commands (read-only reference)
+
+The commands and `conf/` layout below document historical runs. `conf/` is a
+compatibility link into the archived configuration tree, not the canonical
+configuration root. New studies belong under `configs/studies/` and run through
+`fedprop`.
 
 The repository provides organized configuration files for different datasets:
 

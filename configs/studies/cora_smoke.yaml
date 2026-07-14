@@ -1,0 +1,22 @@
+schema_version: 1
+study_id: cora_smoke
+study_type: downstream
+role: smoke
+base_config: configs/defaults.yaml
+
+matrix:
+  dataset: [Cora]
+  method: [zero_hop_owned_only]
+  model: [GCN]
+  num_clients: [1]
+  beta: [1.0]
+  hop: [1]
+  seed: [0]
+
+overrides:
+  num_rounds: 1
+  epochs: 1
+  early_stopping_patience: 2
+  device: cpu
+  feature_prop_device: cpu
+  max_concurrent_clients: 1
