@@ -40,14 +40,19 @@ class Server():
             self.max_concurrent_clients = None
 
 
-        # B1: aggregation strategy.  Default "mean" preserves the previous
-        # simple-average behavior exactly; "fedavg_weighted" weights by the
-        # number of training samples per client, which is the FedAvg rule
-        # from McMahan et al.  Any unrecognized value falls back to "mean".
-        self.aggregation = str(self.cfg.get("aggregation", "mean")).lower()
+        # Aggregation strategy. "fedavg_weighted" weights each client by its
+        # number of training samples, which is the FedAvg rule from McMahan et
+        # al. and the protocol this project reports; "mean" is a plain unweighted
+        # average, a materially different algorithm under non-IID partitioning.
+        # Both the default and an unrecognised value previously resolved to
+        # "mean" silently, which is how runs ended up split across two
+        # algorithms. Neither is silent now.
+        self.aggregation = str(self.cfg.get("aggregation", "fedavg_weighted")).lower()
         if self.aggregation not in ("mean", "fedavg_weighted"):
-            print(f"[Server] Unknown aggregation={self.aggregation!r}; falling back to 'mean'.")
-            self.aggregation = "mean"
+            raise ValueError(
+                f"Unknown aggregation={self.aggregation!r}; "
+                "expected 'fedavg_weighted' or 'mean'."
+            )
         print(f"[Server] Aggregation strategy: {self.aggregation}")
 
         # print input dim of the model

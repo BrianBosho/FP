@@ -263,7 +263,7 @@ def materialize_condition(
     num_clients = int(config["clients_num"])
     beta = config["beta"]
     partition_seed = int(condition.seed_bundle["partition"])
-    label_policy = str(config.get("partition_label_policy", "train_only"))
+    label_policy = str(config.get("partition_label_policy", "all_nodes"))
     cache_key = (
         dataset_name,
         condition.seed_bundle["data_split"],

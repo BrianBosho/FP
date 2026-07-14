@@ -637,7 +637,16 @@ def run_with_server(
         best_eval_loss = float('inf')
 
         import copy
+        # The strict-config check validates that this key is *known*, but not
+        # that its value is. A typo such as "best_val" used to fall through the
+        # `== "best_validation"` test below and silently report terminal-round
+        # weights instead of the best-validation checkpoint.
         evaluation_checkpoint = cfg.get("evaluation_checkpoint", "best_validation")
+        if evaluation_checkpoint not in ("best_validation", "terminal"):
+            raise ValueError(
+                f"Unknown evaluation_checkpoint={evaluation_checkpoint!r}; "
+                "expected 'best_validation' or 'terminal'."
+            )
         best_state_dict = copy.deepcopy(server.model.state_dict())
         best_round = 0
 

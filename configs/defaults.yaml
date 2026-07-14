@@ -5,9 +5,9 @@ lr: 0.5
 optimizer: SGD
 decay: 0.0005
 early_stopping_patience: 10
-aggregation: mean
+aggregation: fedavg_weighted
 bn_fl_strategy: average
-partition_label_policy: train_only
+partition_label_policy: all_nodes
 evaluation_checkpoint: best_validation
 fulltraining_flag: false
 
