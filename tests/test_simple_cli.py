@@ -136,3 +136,23 @@ def test_model_architecture_allows_nested_scalar_parameters_only():
                 "model_architecture": {"default": {"hidden_dim": [16, 32]}},
             }
         )
+
+
+def test_early_stopping_patience_is_explicit_and_positive():
+    resolved = _resolve_config(
+        {
+            "dataset": "Cora",
+            "method": "zero_hop_owned_only",
+            "early_stopping_patience": 30,
+        }
+    )
+    assert resolved["early_stopping_patience"] == 30
+
+    with pytest.raises(ValueError, match="positive integer"):
+        _resolve_config(
+            {
+                "dataset": "Cora",
+                "method": "zero_hop_owned_only",
+                "early_stopping_patience": 0,
+            }
+        )

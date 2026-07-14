@@ -66,6 +66,7 @@ DATASET_FROZEN_SETTINGS = {
         "lr": 0.5,
         "force_chebyshev_for_large_graphs": False,
         "diffusion_backend": "taylor",
+        "early_stopping_patience": 30,
         "architecture": {
             "hidden_dim": 16, "num_layers": 2, "dropout": 0.5,
             "normalization": "none",
@@ -76,6 +77,7 @@ DATASET_FROZEN_SETTINGS = {
         "lr": 0.5,
         "force_chebyshev_for_large_graphs": False,
         "diffusion_backend": "taylor",
+        "early_stopping_patience": 30,
         "architecture": {
             "hidden_dim": 16, "num_layers": 2, "dropout": 0.5,
             "normalization": "none",
@@ -86,6 +88,7 @@ DATASET_FROZEN_SETTINGS = {
         "lr": 0.01,
         "force_chebyshev_for_large_graphs": False,
         "diffusion_backend": "taylor",
+        "early_stopping_patience": 30,
         "architecture": {
             "hidden_dim": 16, "num_layers": 2, "dropout": 0.5,
             "normalization": "none",
@@ -96,6 +99,7 @@ DATASET_FROZEN_SETTINGS = {
         "lr": 0.001,
         "force_chebyshev_for_large_graphs": False,
         "diffusion_backend": "chebyshev",
+        "early_stopping_patience": 15,
         "architecture": {
             "hidden_dim": 256, "num_layers": 3, "dropout": 0.5,
             "normalization": "batch",
@@ -157,7 +161,7 @@ def validate_config(path: str | Path) -> dict[str, Any]:
             dataset_settings = DATASET_FROZEN_SETTINGS[dataset]
             for key in (
                 "optimizer", "lr", "force_chebyshev_for_large_graphs",
-                "diffusion_backend",
+                "diffusion_backend", "early_stopping_patience",
             ):
                 expected = dataset_settings[key]
                 if condition.get(key) != expected:

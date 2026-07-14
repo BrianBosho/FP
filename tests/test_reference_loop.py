@@ -122,6 +122,38 @@ def test_reference_loop_records_explicit_checkpoint_metric():
     assert result["metadata"]["protocol"]["checkpoint_metric"] == "validation_loss"
 
 
+def test_reference_loop_early_stops_and_records_executed_rounds():
+    full, clients = _graphs()
+    result = run_reference(
+        full,
+        clients,
+        _config(
+            num_rounds=10,
+            lr=0.0,
+            checkpoint_metric="validation_loss",
+            early_stopping_patience=2,
+        ),
+    )
+    assert result["rounds_requested"] == 10
+    assert result["rounds_executed"] == 3
+    assert result["stopped_early"] is True
+    assert result["best_round"] == 1
+    assert len(result["rounds"]) == 3
+    assert result["metadata"]["protocol"]["rounds_executed"] == 3
+    per_round = result["metadata"]["communication"]["model_update_bytes_per_round"]
+    assert result["metadata"]["communication"]["total_model_update_bytes"] == 3 * per_round
+
+
+def test_reference_loop_rejects_invalid_early_stopping_patience():
+    full, clients = _graphs()
+    try:
+        run_reference(full, clients, _config(early_stopping_patience=0))
+    except ValueError as exc:
+        assert "early_stopping_patience" in str(exc)
+    else:
+        raise AssertionError("non-positive early-stopping patience should fail loudly")
+
+
 def test_reference_loop_rejects_unknown_checkpoint_metric():
     full, clients = _graphs()
     try:

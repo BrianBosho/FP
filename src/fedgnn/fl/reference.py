@@ -249,6 +249,17 @@ def run_reference(
         raise ValueError(
             "checkpoint_metric must be 'validation_accuracy' or 'validation_loss'"
         )
+    patience_value = config.get("early_stopping_patience")
+    if patience_value is None:
+        early_stopping_patience = None
+    else:
+        if isinstance(patience_value, bool):
+            raise ValueError("early_stopping_patience must be a positive integer")
+        early_stopping_patience = _as_int(
+            patience_value, "early_stopping_patience"
+        )
+        if early_stopping_patience < 1:
+            raise ValueError("early_stopping_patience must be a positive integer")
 
     run_started = time.perf_counter()
     target = torch.device(device)
@@ -274,6 +285,8 @@ def run_reference(
     base_training_seed = _seed(config, "client_training_seed")
     training_seconds = 0.0
     evaluation_seconds = 0.0
+    rounds_without_improvement = 0
+    stopped_early = False
 
     for round_index in range(1, rounds + 1):
         training_started = time.perf_counter()
@@ -308,7 +321,6 @@ def run_reference(
             "client_validation_accuracy": [m["validation_accuracy"] for m in client_metrics],
             "client_train_samples": sample_counts,
         }
-        rounds_metrics.append(round_metrics)
         candidate_metric = val_loss if checkpoint_metric == "validation_loss" else val_accuracy
         is_better = (
             candidate_metric < best_metric
@@ -320,6 +332,20 @@ def run_reference(
             best_accuracy = val_accuracy
             best_round = round_index
             best_state = {name: value.detach().cpu().clone() for name, value in global_model.state_dict().items()}
+            rounds_without_improvement = 0
+        else:
+            rounds_without_improvement += 1
+        round_metrics["is_best_checkpoint"] = is_better
+        round_metrics["rounds_without_improvement"] = rounds_without_improvement
+        rounds_metrics.append(round_metrics)
+        if (
+            early_stopping_patience is not None
+            and rounds_without_improvement >= early_stopping_patience
+        ):
+            stopped_early = True
+            break
+
+    rounds_executed = len(rounds_metrics)
 
     if checkpoint == "best_validation" and best_state is not None:
         global_model.load_state_dict(best_state)
@@ -342,18 +368,28 @@ def run_reference(
         training_seconds=training_seconds,
         evaluation_seconds=evaluation_seconds,
         model_init_hash=initial_model_hash,
-        num_rounds=rounds,
+        num_rounds=rounds_executed,
     )
+    metadata["protocol"].update({
+        "rounds_requested": rounds,
+        "rounds_executed": rounds_executed,
+        "early_stopping_patience": early_stopping_patience,
+        "stopped_early": stopped_early,
+    })
     return {
         "model_type": chosen_model_type,
         "dataset": dataset_name,
         "num_clients": len(clients),
         "num_rounds": rounds,
+        "rounds_requested": rounds,
+        "rounds_executed": rounds_executed,
+        "early_stopping_patience": early_stopping_patience,
+        "stopped_early": stopped_early,
         "epochs": epochs,
         "aggregation": aggregation,
         "evaluation_checkpoint": checkpoint,
         "checkpoint_metric": checkpoint_metric,
-        "best_round": best_round if checkpoint == "best_validation" else rounds,
+        "best_round": best_round if checkpoint == "best_validation" else rounds_executed,
         "best_validation_accuracy": best_accuracy,
         "validation_loss": final_val_loss,
         "validation_accuracy": final_val_accuracy,

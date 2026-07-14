@@ -14,6 +14,7 @@ evaluation_checkpoint: best_validation
 checkpoint_metric: validation_loss
 
 num_rounds: 400
+early_stopping_patience: 30
 epochs: 3
 lr: 0.01
 optimizer: Adam

@@ -50,6 +50,7 @@ _SIMPLE_ALLOWED_KEYS = frozenset(
         "beta",
         "num_rounds",
         "rounds",  # alias for num_rounds
+        "early_stopping_patience",
         "epochs",
         "lr",
         "optimizer",
@@ -238,6 +239,13 @@ def _resolve_config(raw: Mapping[str, Any]) -> dict[str, Any]:
     decay = _coalesce_alias(config, "decay", "weight_decay")
     if decay is None:
         decay = 0.0
+    early_stopping_patience = config.get("early_stopping_patience")
+    if early_stopping_patience is not None:
+        if isinstance(early_stopping_patience, bool):
+            raise ValueError("early_stopping_patience must be a positive integer")
+        early_stopping_patience = int(early_stopping_patience)
+        if early_stopping_patience < 1:
+            raise ValueError("early_stopping_patience must be a positive integer")
     diffusion_backend = str(config.get("diffusion_backend", "auto")).lower()
     if diffusion_backend not in {"auto", "taylor", "chebyshev"}:
         raise ValueError("diffusion_backend must be 'auto', 'taylor', or 'chebyshev'")
@@ -277,6 +285,8 @@ def _resolve_config(raw: Mapping[str, Any]) -> dict[str, Any]:
             ),
         }
     )
+    if early_stopping_patience is not None:
+        config["early_stopping_patience"] = early_stopping_patience
 
     if config["checkpoint_metric"] not in {"validation_accuracy", "validation_loss"}:
         raise ValueError(

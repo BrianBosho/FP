@@ -41,6 +41,11 @@ FedAvg, best-validation-loss checkpoint restoration, explicit operator parameter
 and explicit seed expansion. The Arxiv five-seed limit is deliberate and must
 be reported as `n=5` unless a resource pilot justifies expanding it.
 
+Training has a 400-round ceiling and restores the lowest-validation-loss
+checkpoint. It stops when that loss has not improved for 30 rounds on
+Cora/Citeseer/Pubmed or 15 rounds on OGBN-Arxiv. Every result records requested
+rounds, executed rounds, patience, stopping status, and the selected round.
+
 The diffusion backend is frozen explicitly: Planetoid uses the materialized
 Taylor heat-kernel approximation, while every OGBN-Arxiv client uses the
 matrix-free Chebyshev approximation to that heat-kernel action. The effective
