@@ -34,12 +34,28 @@ def _as_bool(value) -> bool:
         return value.lower() in {"true", "1", "yes", "on"}
     return bool(value)
 
-def load_dataset(name: str, device, config: dict = None):
+
+def _cache_config(config, materialized_inputs):
+    if materialized_inputs is None:
+        return config
+    value = dict(config or {})
+    hashes = materialized_inputs.scientific_hashes
+    value["materialized_split_hash"] = hashes["split_hash"]
+    value["materialized_partition_hash"] = hashes["partition_hash"]
+    value["materialized_graph_hash"] = hashes["graph_hash"]
+    return value
+
+def load_dataset(name: str, device, config: dict = None, materialized_inputs=None):
     """
     Regime 1: Load any supported dataset without partitioning.
     """
     dataset_loader = GraphDataset(device)
-    return dataset_loader.load_dataset(name, device, config=config)
+    data, dataset = dataset_loader.load_dataset(name, device, config=config)
+    if materialized_inputs is not None:
+        from src.fedgnn.experiments.materialization import verify_loaded_data
+
+        verify_loaded_data(data, materialized_inputs)
+    return data, dataset
 
 def load_and_split(
     name: str,
@@ -48,6 +64,7 @@ def load_and_split(
     beta: float = 0.5,
     config: dict = None,
     timing_sink: dict | None = None,
+    materialized_inputs=None,
 ):
     """
     Regime 2: Load dataset and split into n subgraphs.
@@ -60,11 +77,14 @@ def load_and_split(
         config: Configuration dictionary from YAML file (optional)
     """
     t0 = time.perf_counter()
-    data, dataset = load_dataset(name, device, config=config)
+    data, dataset = load_dataset(
+        name, device, config=config, materialized_inputs=materialized_inputs
+    )
     if timing_sink is not None:
         timing_sink["dataset_load_s"] = timing_sink.get("dataset_load_s", 0.0) + time.perf_counter() - t0
-    cache_payload = build_cache_payload(name, "zero_hop", num_clients, beta, 0, False, config)
-    cache_dir = get_cache_dir(name, "zero_hop", num_clients, beta, 0, False, config)
+    cache_config = _cache_config(config, materialized_inputs)
+    cache_payload = build_cache_payload(name, "zero_hop", num_clients, beta, 0, False, cache_config)
+    cache_dir = get_cache_dir(name, "zero_hop", num_clients, beta, 0, False, cache_config)
     if shard_cache_enabled(config):
         t1 = time.perf_counter()
         refs = load_shard_cache(cache_dir, cache_payload)
@@ -84,6 +104,9 @@ def load_and_split(
         hop=0,
         config=config,
         timing_sink=timing_sink,
+        partition_assignment=(
+            materialized_inputs.partition_assignment if materialized_inputs is not None else None
+        ),
     )
     if timing_sink is not None:
         timing_sink["partition_s"] = timing_sink.get("partition_s", 0.0) + time.perf_counter() - t2
@@ -96,7 +119,7 @@ def load_and_split(
         return data, dataset, refs, refs
     return data, dataset, clients_data, test_data
 
-def load_and_split_with_khop(name: str, device, num_clients: int = 10, beta: float = 0.5, hop: int = 2, fulltraining_flag: bool = False, imputation_method: str = "zero", propagation_mode: str = "propagation", config: dict = None, timing_sink: dict | None = None):
+def load_and_split_with_khop(name: str, device, num_clients: int = 10, beta: float = 0.5, hop: int = 2, fulltraining_flag: bool = False, imputation_method: str = "zero", propagation_mode: str = "propagation", config: dict = None, timing_sink: dict | None = None, materialized_inputs=None):
     """
     Regime 3: Load dataset, split into n subgraphs, and include k-hop neighbors.
 
@@ -187,10 +210,13 @@ def load_and_split_with_khop(name: str, device, num_clients: int = 10, beta: flo
         print(f"Warning: Unrecognized imputation method '{imputation_method}'. Using default (zero imputation).")
 
     t_ds = time.perf_counter()
-    data, dataset = load_dataset(name, device, config=config)
+    data, dataset = load_dataset(
+        name, device, config=config, materialized_inputs=materialized_inputs
+    )
     if timing_sink is not None:
         timing_sink["dataset_load_s"] = timing_sink.get("dataset_load_s", 0.0) + time.perf_counter() - t_ds
 
+    cache_config = _cache_config(config, materialized_inputs)
     cache_payload = build_cache_payload(
         name,
         imputation_method,
@@ -198,7 +224,7 @@ def load_and_split_with_khop(name: str, device, num_clients: int = 10, beta: flo
         beta,
         hop,
         fulltraining_flag,
-        config,
+        cache_config,
     )
     cache_dir = get_cache_dir(
         name,
@@ -207,7 +233,7 @@ def load_and_split_with_khop(name: str, device, num_clients: int = 10, beta: flo
         beta,
         hop,
         fulltraining_flag,
-        config,
+        cache_config,
     )
     if shard_cache_enabled(config):
         t_sh = time.perf_counter()
@@ -240,6 +266,9 @@ def load_and_split_with_khop(name: str, device, num_clients: int = 10, beta: flo
         mode=propagation_mode,
         config=config,
         timing_sink=timing_sink,
+        partition_assignment=(
+            materialized_inputs.partition_assignment if materialized_inputs is not None else None
+        ),
     )
     if timing_sink is not None:
         timing_sink["partition_s"] = timing_sink.get("partition_s", 0.0) + time.perf_counter() - t_pt
@@ -292,7 +321,7 @@ def load_and_split_with_khop(name: str, device, num_clients: int = 10, beta: flo
 
     return data, dataset, clients_data, test_data
 
-def load_and_split_with_feature_prop(name: str, device, num_clients: int = 10, beta: float = 0.5, hop: int = 2, use_feature_prop: bool = True, full_data: bool = False, fulltraining_flag: bool = False, config: dict = None):
+def load_and_split_with_feature_prop(name: str, device, num_clients: int = 10, beta: float = 0.5, hop: int = 2, use_feature_prop: bool = True, full_data: bool = False, fulltraining_flag: bool = False, config: dict = None, materialized_inputs=None):
     """
     Regime 4: Load dataset, split into n subgraphs, include k-hop neighbors, and propagate features.
 
@@ -307,7 +336,9 @@ def load_and_split_with_feature_prop(name: str, device, num_clients: int = 10, b
         fulltraining_flag: Whether to use full training data from k-hop subgraph
         config: Configuration dictionary from YAML file (optional)
     """
-    data, dataset = load_dataset(name, device, config=config)
+    data, dataset = load_dataset(
+        name, device, config=config, materialized_inputs=materialized_inputs
+    )
     clients_data, test_data, _ = partition_data(
         data,
         num_clients,
@@ -317,6 +348,9 @@ def load_and_split_with_feature_prop(name: str, device, num_clients: int = 10, b
         use_feature_prop=use_feature_prop,
         full_data=full_data,
         fulltraining_flag=fulltraining_flag,
-        config=config
+        config=config,
+        partition_assignment=(
+            materialized_inputs.partition_assignment if materialized_inputs is not None else None
+        ),
     )
     return data, dataset, clients_data, test_data

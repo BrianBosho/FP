@@ -9,9 +9,6 @@ from src.fedgnn.data.positional_encoding import generate_rfp_encoding
 import torch.nn.functional as F
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from src.fedgnn.utils.run import cuda_usable, resolve_torch_device
-# from utils import propagate_features
-
-# DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 try:
     from omegaconf import ListConfig
@@ -335,11 +332,120 @@ def _process_client_fp_pe(
     return client_data
 
 
+def validate_partition_assignment(split_data_indexes, num_nodes: int, num_clients: int) -> list[list[int]]:
+    """Validate and normalize an explicit global-node client assignment."""
+    if not isinstance(split_data_indexes, (list, tuple)) or len(split_data_indexes) != num_clients:
+        raise ValueError(
+            f"partition assignment must contain {num_clients} client lists"
+        )
+    normalized: list[list[int]] = []
+    seen: set[int] = set()
+    for client_id, indexes in enumerate(split_data_indexes):
+        if not isinstance(indexes, (list, tuple, np.ndarray)):
+            raise ValueError(f"partition client {client_id} must be a sequence")
+        client_indexes: list[int] = []
+        for raw_index in indexes:
+            if isinstance(raw_index, (bool, np.bool_)) or not isinstance(raw_index, (int, np.integer)):
+                raise ValueError(f"partition node index must be an integer: {raw_index!r}")
+            index = int(raw_index)
+            if not 0 <= index < num_nodes:
+                raise ValueError(f"partition node index {index} outside [0, {num_nodes})")
+            if index in seen:
+                raise ValueError(f"partition node index {index} appears more than once")
+            seen.add(index)
+            client_indexes.append(index)
+        normalized.append(sorted(client_indexes))
+    missing = set(range(num_nodes)) - seen
+    if missing:
+        preview = sorted(missing)[:10]
+        raise ValueError(f"partition assignment omits {len(missing)} nodes; first missing: {preview}")
+    return normalized
+
+
+def make_partition_assignment(
+    data: Data,
+    num_clients: int,
+    beta: float,
+    *,
+    partition_seed: int | None = 123,
+    partition_label_policy: str = "all_nodes",
+) -> list[list[int]]:
+    """Draw one deterministic assignment without constructing client graphs."""
+    if partition_label_policy not in {"all_nodes", "train_only"}:
+        raise ValueError(
+            "partition_label_policy must be 'all_nodes' or 'train_only'; "
+            f"got {partition_label_policy!r}"
+        )
+    if partition_label_policy == "train_only":
+        train_indices = torch.where(data.train_mask.cpu())[0].numpy()
+        train_labels = data.y.cpu()[train_indices].numpy()
+        train_splits = label_dirichlet_partition(
+            train_labels,
+            len(train_indices),
+            len(np.unique(train_labels)),
+            num_clients,
+            beta,
+            seed=partition_seed,
+        )
+        split_data_indexes = [train_indices[split].tolist() for split in train_splits]
+
+        node_to_client: dict[int, int] = {}
+        for client_id, indices in enumerate(split_data_indexes):
+            for index in indices:
+                node_to_client[int(index)] = client_id
+
+        from collections import deque
+
+        queue = deque(node_to_client)
+        adjacency: dict[int, list[int]] = {}
+        edge_index_cpu = data.edge_index.cpu().numpy()
+        for source, target in zip(edge_index_cpu[0], edge_index_cpu[1]):
+            adjacency.setdefault(int(source), []).append(int(target))
+        while queue:
+            current = queue.popleft()
+            client_id = node_to_client[current]
+            for neighbor in adjacency.get(current, []):
+                if neighbor not in node_to_client:
+                    node_to_client[neighbor] = client_id
+                    queue.append(neighbor)
+
+        local_rng = np.random.RandomState(partition_seed if partition_seed is not None else 123)
+        disconnected_count = 0
+        for node in range(int(data.num_nodes)):
+            if node not in node_to_client:
+                disconnected_count += 1
+                node_to_client[node] = int(local_rng.randint(0, num_clients))
+        if disconnected_count:
+            import warnings
+
+            warnings.warn(
+                f"{disconnected_count} validation/test nodes were disconnected "
+                "from all training nodes and assigned with the partition-local RNG.",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+        split_data_indexes = [[] for _ in range(num_clients)]
+        for node, client_id in node_to_client.items():
+            split_data_indexes[client_id].append(node)
+    else:
+        labels = data.y.cpu().numpy()
+        split_data_indexes = label_dirichlet_partition(
+            labels,
+            len(labels),
+            len(np.unique(labels)),
+            num_clients,
+            beta,
+            seed=partition_seed,
+        )
+    return validate_partition_assignment(split_data_indexes, int(data.num_nodes), num_clients)
+
+
 def partition_data(data: Data, num_clients: int, beta: float, device, hop: int = 0,
                    use_feature_prop: bool = False, full_data: bool = False, fulltraining_flag: bool = False,
                    mode: str = "propagation", use_pe: bool = True, pe_r: int = 64, pe_P: int = 16,
                    config: dict = None, return_masks: bool = False,
-                   timing_sink: dict | None = None) -> tuple[list, list, list]:
+                   timing_sink: dict | None = None,
+                   partition_assignment=None) -> tuple[list, list, list]:
     if fulltraining_flag:
         print("[C3] WARNING: fulltraining_flag=True — this is an ORACLE baseline that "
               "includes cross-client label leakage. Do not use as a federated condition.")
@@ -424,75 +530,18 @@ def partition_data(data: Data, num_clients: int, beta: float, device, hop: int =
 
     initial_graph_de = compute_dirichlet_energy(data.x, data.edge_index)
 
-    if partition_label_policy == "train_only":
-        # Partition only train nodes
-        train_indices = torch.where(data.train_mask.cpu())[0].numpy()
-        train_labels = data.y.cpu()[train_indices].numpy()
-        
-        # Dirichlet partitioning on train nodes
-        K_classes = len(np.unique(train_labels))
-        train_splits = label_dirichlet_partition(
-            train_labels, len(train_indices), K_classes, num_clients, beta, seed=partition_seed
+    if partition_assignment is not None:
+        split_data_indexes = validate_partition_assignment(
+            partition_assignment, int(data.num_nodes), num_clients
         )
-        
-        # Maps train splits back to global indices
-        split_data_indexes = [train_indices[split].tolist() for split in train_splits]
-        
-        # Map val/test nodes to the client of their nearest training node
-        val_test_indices = torch.where(~data.train_mask.cpu())[0].tolist()
-        if val_test_indices:
-            # Simple BFS/assignment to assign val/test nodes to clients based on connection to train nodes
-            node_to_client = {}
-            for client_id, indices in enumerate(split_data_indexes):
-                for idx in indices:
-                    node_to_client[idx] = client_id
-            
-            # BFS queue initialized with training nodes
-            from collections import deque
-            queue = deque(list(node_to_client.keys()))
-            
-            # Convert edge index to adjacency list for fast BFS
-            adj_list = {}
-            edge_index_cpu = data.edge_index.cpu().numpy()
-            for u, v in zip(edge_index_cpu[0], edge_index_cpu[1]):
-                adj_list.setdefault(u, []).append(v)
-            
-            while queue:
-                curr = queue.popleft()
-                curr_client = node_to_client[curr]
-                for nbr in adj_list.get(curr, []):
-                    if nbr not in node_to_client:
-                        node_to_client[nbr] = curr_client
-                        queue.append(nbr)
-                        
-            # Any remaining disconnected nodes assigned uniformly or randomly
-            disconnected_count = 0
-            local_rng = np.random.RandomState(partition_seed if partition_seed is not None else 123)
-            for node in val_test_indices:
-                if node not in node_to_client:
-                    disconnected_count += 1
-                    node_to_client[node] = int(local_rng.randint(0, num_clients))
-            
-            if disconnected_count > 0:
-                import warnings
-
-                warnings.warn(
-                    f"{disconnected_count} validation/test nodes were disconnected "
-                    "from all training nodes and assigned with the partition-local RNG.",
-                    RuntimeWarning,
-                    stacklevel=2,
-                )
-                    
-            # Reconstruct splits including val/test nodes
-            split_data_indexes = [[] for _ in range(num_clients)]
-            for node, client_id in node_to_client.items():
-                split_data_indexes[client_id].append(node)
     else:
-        labels = data.y.cpu().numpy()
-        N = len(labels)
-        K = len(np.unique(labels))
-        split_data_indexes = label_dirichlet_partition(labels, N, K, num_clients, beta,
-                                                       seed=partition_seed)
+        split_data_indexes = make_partition_assignment(
+            data,
+            num_clients,
+            beta,
+            partition_seed=partition_seed,
+            partition_label_policy=partition_label_policy,
+        )
 
     initial_subgraphs = [create_subgraph(data, indices, device) for indices in split_data_indexes]
 
@@ -642,164 +691,6 @@ def partition_data(data: Data, num_clients: int, beta: float, device, hop: int =
     return final_subgraphs, initial_subgraphs, split_data_indexes
 
 
-
-# def partition_data(data: Data, num_clients: int, beta: float, device, hop: int = 0,
-#                   use_feature_prop: bool = False, full_data: bool = False, fulltraining_flag: bool = False,
-#                   mode: str = "propagation", use_pe: bool = False, pe_r: int = 16, pe_P: int = 4) -> tuple[list, list, list]:
-#     """
-#     Main partitioning function that handles both feature propagation and non-feature propagation cases.
-
-#     Args:
-#         data: PyG Data object containing the graph
-#         num_clients: Number of clients for partitioning
-#         beta: Dirichlet concentration parameter
-#         device: Device to run computations on
-#         hop: Number of hops for subgraph expansion
-#         use_feature_prop: Whether to use feature propagation
-#         full_data: If True, use all node features in k-hop neighborhood
-#         fulltraining_flag: If True, use all masks from k-hop subgraph
-#         mode: Feature propagation mode
-#         use_pe: Whether to use positional encoding before feature propagation (default: False)
-#         pe_r: Dimensionality of random features for positional encoding
-#         pe_P: Number of propagation steps for positional encoding
-#     """
-#     # Move data to CPU for initial processing
-#     DEVICE = device
-#     labels = data.y.cpu().numpy()
-#     N = len(labels)
-#     K = len(np.unique(labels))
-#     initial_graph_de = compute_dirichlet_energy(data.x, data.edge_index)
-
-
-#     # Get initial partition
-#     split_data_indexes = label_dirichlet_partition(labels, N, K, num_clients, beta)
-
-#     # Create test data
-#     initial_subgraphs = [create_subgraph(data, indices, device) for indices in split_data_indexes]
-
-#     if hop > 0:
-#         # get k-hop subgraph for each client
-#         clients_data = []
-#         for i in range(num_clients):
-#             subgraph, node_map, mapping = create_k_hop_subgraph(data, split_data_indexes[i], hop, device, full_data, fulltraining_flag)
-#             clients_data.append(subgraph)
-
-#         # clients_data = k_hop_subgraphs
-#     else:
-#         clients_data = initial_subgraphs
-
-#     if use_feature_prop:
-#         # Create a timestamp-based experiment ID
-#         import time, os, json
-#         timestamp = time.strftime("%Y%m%d-%H%M%S")
-#         experiment_id = f"prop_exp_{timestamp}_{mode}_beta_{beta}_hop_{hop}"
-
-#         # Create logs directory if it doesn't exist
-#         logs_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "logs", "propagation_stats")
-#         os.makedirs(logs_dir, exist_ok=True)
-
-#         # Create experiment JSON file with metadata
-#         json_file = os.path.join(logs_dir, f"{experiment_id}.json")
-#         experiment_data = {
-#             "experiment_id": experiment_id,
-#             "propagation_mode": mode,
-#             "num_clients": num_clients,
-#             "beta": beta,
-#             "hop": hop,
-#             "initial_energy": initial_graph_de,
-#             "use_pe": use_pe,
-#             "pe_r": pe_r if use_pe else None,
-#             "pe_P": pe_P if use_pe else None,
-#             "clients": []
-#         }
-#         with open(json_file, 'w') as f:
-#             json.dump(experiment_data, f)
-
-#         # Apply feature propagation to each client's subgraph
-#         final_subgraphs = []
-#         for i in range(num_clients):
-#             # Get the original node mapping if available
-#             original_nodes_mask = None
-#             if hasattr(clients_data[i], 'mapping'):
-#                 # Create mask based on original node mapping
-#                 original_nodes_mask = torch.zeros(clients_data[i].num_nodes, dtype=torch.bool, device=DEVICE)
-#                 original_nodes_mask[clients_data[i].mapping] = True
-#             else:
-#                 # Fallback to checking for zero vectors
-#                 zero_vector_mask = (clients_data[i].x == 0).all(dim=1)
-#                 original_nodes_mask = ~zero_vector_mask
-
-#             # Step 1: First generate and add positional encodings if requested
-#             if use_pe:
-#                 # Store original dimension before concatenation
-#                 clients_data[i].original_feature_dim = clients_data[i].x.size(1)
-
-#                 # Generate RFP encoding with L2 normalization
-#                 rfp = generate_rfp_encoding(
-#                     edge_index=clients_data[i].edge_index,
-#                     num_nodes=clients_data[i].num_nodes,
-#                     r=pe_r,
-#                     P=pe_P,
-#                     normalize="qr",  # Use QR for better orthogonality
-#                     device=DEVICE
-#                 )
-
-#                 # Normalize both features before concatenation
-#                 orig_features = F.normalize(clients_data[i].x, p=2, dim=1)
-#                 rfp_norm = F.normalize(rfp, p=2, dim=1)
-
-#                 # Concatenate normalized features
-#                 clients_data[i].x = torch.cat([orig_features, rfp_norm], dim=1)
-
-#                 # Update num_features if it exists
-#                 if hasattr(clients_data[i], 'num_features'):
-#                     clients_data[i].num_features = clients_data[i].x.size(1)
-
-#             # Step 2: Then propagate features using original node mask
-#             clients_data[i].x = propagate_features(
-#                 clients_data[i].x,
-#                 clients_data[i].edge_index,
-#                 original_nodes_mask,  # Use original node mask for propagation
-#                 DEVICE,
-#                 mode=mode,
-#                 client_id=i,
-#                 log_file=json_file
-#             )
-
-#             final_subgraphs.append(clients_data[i])
-
-#         print(f"Feature propagation logs saved to: {json_file}")
-#     else:
-#         # Even if we're not using feature propagation, we can still generate PE if requested
-#         if use_pe:
-#             for i in range(num_clients):
-#                 # Generate RFP encoding
-#                 rfp = generate_rfp_encoding(
-#                     edge_index=clients_data[i].edge_index,
-#                     num_nodes=clients_data[i].num_nodes,
-#                     r=pe_r,
-#                     P=pe_P,
-#                     normalize="qr",  # Use QR for better orthogonality
-#                     device=DEVICE
-#                 )
-
-#                 # Store original feature dimension before concatenation
-#                 clients_data[i].original_feature_dim = clients_data[i].x.size(1)
-
-#                 # Normalize both features before concatenation
-#                 orig_features = F.normalize(clients_data[i].x, p=2, dim=1)
-#                 rfp_norm = F.normalize(rfp, p=2, dim=1)
-
-#                 # Concatenate normalized features
-#                 clients_data[i].x = torch.cat([orig_features, rfp_norm], dim=1)
-
-#                 # Update num_features if it exists
-#                 if hasattr(clients_data[i], 'num_features'):
-#                     clients_data[i].num_features = clients_data[i].x.size(1)
-
-#         final_subgraphs = clients_data
-
-#     return final_subgraphs, initial_subgraphs, split_data_indexes
 
 def reset_subgraph_features(subset_data: Data, mapping: torch.Tensor) -> Data:
 

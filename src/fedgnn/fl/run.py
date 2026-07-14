@@ -369,6 +369,7 @@ def load_data(
     fulltraining_flag=False,
     config=None,
     timing_sink=None,
+    materialized_inputs=None,
 ):
     """
     Args:
@@ -397,12 +398,22 @@ def load_data(
     kh_options = ["page_rank", "random_walk", "asymmetric_random_walk", "diffusion", "efficient", "adjacency", "propagation", "zero", "client_mean", "propagation", "full", "chebyshev_diffusion", "chebyshev-diffusion", "chebyshev_diffusion_operator", "chebyshev-diffusion-operator", "appnp", "heat_kernel_exact"]
     if data_loading_option == "full_dataset":
         t0 = time.time()
-        out = load_dataset(dataset_name, device)
+        out = load_dataset(
+            dataset_name, device, config=config, materialized_inputs=materialized_inputs
+        )
         if timing_sink is not None:
             timing_sink["dataset_load_s"] = timing_sink.get("dataset_load_s", 0.0) + time.time() - t0
         return out
     elif data_loading_option == "zero_hop":
-        return load_and_split(dataset_name, device, num_clients, beta, config=config, timing_sink=timing_sink)
+        return load_and_split(
+            dataset_name,
+            device,
+            num_clients,
+            beta,
+            config=config,
+            timing_sink=timing_sink,
+            materialized_inputs=materialized_inputs,
+        )
 
     elif data_loading_option in kh_options:
         return load_and_split_with_khop(
@@ -415,6 +426,7 @@ def load_data(
             fulltraining_flag=fulltraining_flag,
             config=config,
             timing_sink=timing_sink,
+            materialized_inputs=materialized_inputs,
         )
 
 
@@ -469,6 +481,7 @@ def run_with_server(
     fulltraining_flag=False,
     telemetry: TelemetryCollector | None = None,
     durability_bundle=None,
+    materialized_inputs=None,
 ):
     DEVICE = device
     clients = []
@@ -499,6 +512,7 @@ def run_with_server(
         fulltraining_flag=fulltraining_flag,
         config=cfg,
         timing_sink=timing_sink,
+        materialized_inputs=materialized_inputs,
     )
     _partition_secs = time.time() - _t_partition_start
     if telemetry is not None:
@@ -571,6 +585,36 @@ def run_with_server(
     # cannot use CUDA after Ray has spawned CUDA-enabled workers).
     _t_actor = time.time()
     model = instantiate_model(model_type, input_dim, dataset.num_classes, "cpu", dataset_name, cfg)
+    observed_scientific_hashes = None
+    if materialized_inputs is not None:
+        from src.fedgnn.experiments.materialization import (
+            effective_method_hash,
+            graph_hash,
+            hash_model_state,
+            topology_hash,
+        )
+
+        observed_scientific_hashes = dict(materialized_inputs.scientific_hashes)
+        observed_scientific_hashes["graph_hash"] = graph_hash(
+            full_topology_hash=topology_hash(data),
+            partition_digest=observed_scientific_hashes["partition_hash"],
+            method=data_loading_option,
+            hop=hop,
+        )
+        observed_scientific_hashes["effective_method_hash"] = effective_method_hash(
+            data_loading_option, cfg
+        )
+        observed_scientific_hashes["model_init_hash"] = hash_model_state(model)
+        if observed_scientific_hashes != materialized_inputs.scientific_hashes:
+            mismatches = {
+                key: {
+                    "expected": materialized_inputs.scientific_hashes.get(key),
+                    "observed": observed_scientific_hashes.get(key),
+                }
+                for key in sorted(set(observed_scientific_hashes) | set(materialized_inputs.scientific_hashes))
+                if observed_scientific_hashes.get(key) != materialized_inputs.scientific_hashes.get(key)
+            }
+            raise RuntimeError(f"materialized scientific hash mismatch before training: {mismatches}")
     clients = initialize_clients(data, dataset, clients_data, model_type, cfg, DEVICE)
     server = Server(clients, model, "cpu", cfg)
     _actor_init_secs = time.time() - _t_actor
@@ -875,6 +919,7 @@ def run_with_server(
                 if k != 'client_stats'  # keep JSON compact; per-client table is in logs
             },
             "partition_stats_per_client": _partition_stats.get('client_stats', []),
+            "scientific_hashes": observed_scientific_hashes,
         }
 
         # Resolve effective propagation modes
@@ -926,6 +971,7 @@ def main_experiment(
     fulltraining_flag = False,
     manage_ray_lifecycle = True,
     durability_bundle = None,
+    materialized_inputs=None,
 ):
     # Device configuration: read from config, default to auto
     device_cfg = cfg.get("device", "auto")
@@ -942,22 +988,11 @@ def main_experiment(
     repetitions = cfg.get("repetitions", 1)
     num_iterations = cfg.get("num_iterations", 50)
 
-    # Effective clients may differ from requested (dataset safety caps).
+    # Canonical execution never changes the requested scientific condition.
     effective_clients = clients_num
-    if dataset_name == "ogbn-products":
-        effective_clients = min(5, clients_num)
-        if effective_clients != clients_num:
-            print(
-                f"Adjusting number of clients from {clients_num} to {effective_clients} "
-                f"for {dataset_name} dataset to prevent memory issues"
-            )
 
     telemetry_coll = TelemetryCollector()
-    if effective_clients != clients_num:
-        telemetry_coll.adaptive_changes.append(
-            f"requested_num_clients={clients_num} -> effective_num_clients={effective_clients} "
-            f"(dataset cap for {dataset_name})"
-        )
+    observed_scientific_hashes = None
 
     _dur = durability_bundle  # shorthand; may be None
 
@@ -1103,6 +1138,7 @@ def main_experiment(
                         fulltraining_flag=fulltraining_flag,
                         telemetry=telemetry_coll,
                         durability_bundle=_dur,
+                        materialized_inputs=materialized_inputs,
                     )
                 except torch.cuda.OutOfMemoryError:
                     _gb_free = torch.cuda.get_device_properties(0).total_memory / 1e9
@@ -1164,6 +1200,11 @@ def main_experiment(
                                "effective_propagation_modes", "requested_propagation_mode"):
                         if _k in run_extras:
                             rep_record[_k] = run_extras[_k]
+                if run_extras.get("scientific_hashes") is not None:
+                    current_hashes = dict(run_extras["scientific_hashes"])
+                    if observed_scientific_hashes is not None and current_hashes != observed_scientific_hashes:
+                        raise RuntimeError("scientific inputs changed between repetitions")
+                    observed_scientific_hashes = current_hashes
                 if run_extras.get("best_eval_acc") is not None:
                     try:
                         _be = float(run_extras["best_eval_acc"])
@@ -1263,6 +1304,8 @@ def main_experiment(
         results_data["config_hash"] = telemetry_config_hash(_plain_cfg)
         results_data["telemetry"] = telemetry_coll.to_json_blob()
         results_data["best_eval_acc_across_reps"] = best_eval_acc_across_reps
+        if observed_scientific_hashes is not None:
+            results_data["scientific_hashes"] = observed_scientific_hashes
 
         if _dur is not None:
             try:
