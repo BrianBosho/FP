@@ -108,3 +108,20 @@ def test_wandb_uses_resolved_config_and_subprocess_status(tmp_path, monkeypatch)
     assert captured["logs"] == [({"loss": 0.5}, {"step": 1})]
     assert captured["summary"]["scheduler/status"] == "failure"
     assert captured["summary"]["scheduler/return_code"] == 3
+
+
+def test_wandb_upload_failure_marks_scheduler_incomplete(tmp_path, monkeypatch):
+    config = tmp_path / "sweep.yaml"
+    config.write_text("dataset: Cora\nsweep:\n  seed: [0]\n", encoding="utf-8")
+    monkeypatch.setattr(
+        "scripts.run_sweep_parallel.log_wandb",
+        lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("offline")),
+    )
+    command = "python -c 'import sys; sys.exit(0)'"
+    assert run_parallel_sweep(
+        config,
+        tmp_path / "out",
+        command=command,
+        wandb_project="TMLR",
+        poll_seconds=0.01,
+    ) == 1

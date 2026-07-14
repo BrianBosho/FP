@@ -386,6 +386,7 @@ def run_parallel_sweep(
     active: list[ActiveCondition] = []
     reserved: set[str] = set()
     failures = 0
+    wandb_failures = 0
     stop_launching = False
 
     while queue or active:
@@ -436,6 +437,12 @@ def run_parallel_sweep(
                 try:
                     log_wandb(item.pending, return_code=code, project=wandb_project, entity=wandb_entity, mode=wandb_mode, group=wandb_group)
                 except Exception as exc:
+                    # A successful training process is not a successful
+                    # online run when its requested observability upload
+                    # failed.  Preserve the completed local artifact, but
+                    # return a non-zero scheduler status so nohup callers and
+                    # CI do not mistake an unlogged panel for a complete one.
+                    wandb_failures += 1
                     print(f"W&B logging failed for {item.pending.name}: {exc}", file=sys.stderr, flush=True)
         active = remaining
 
@@ -450,7 +457,7 @@ def run_parallel_sweep(
 
     if stop_launching and queue:
         print(f"NOT RUN {len(queue)} condition(s) after failure", file=sys.stderr)
-    return 1 if failures else 0
+    return 1 if failures or wandb_failures else 0
 
 
 def main(argv: Sequence[str] | None = None) -> int:

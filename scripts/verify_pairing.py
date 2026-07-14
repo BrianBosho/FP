@@ -49,7 +49,6 @@ DEFAULT_PAIRING_FIELDS = (
     "lr",
     "optimizer",
     "decay",
-    "hop",
     "use_pe",
     "partition_label_policy",
     "aggregation",
@@ -151,7 +150,7 @@ def _lookup(record: Mapping[str, Any], field: str) -> Any:
                     if candidate in bundle:
                         return bundle[candidate]
     for source in (config, result):
-        for container_name in ("partition_settings", "metrics", "summary"):
+        for container_name in ("partition_settings", "metadata", "metrics", "summary"):
             container = source.get(container_name)
             if isinstance(container, Mapping) and field in container:
                 return container[field]

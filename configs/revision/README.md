@@ -45,3 +45,38 @@ The configs currently set W&B off because the simple runner intentionally does
 not import or initialize W&B. A launcher may add optional W&B logging only after
 the run-level logging contract has been verified; these YAMLs must not be
 treated as W&B-tracked evidence in their current form.
+
+## Overnight primary-panel command
+
+After validating the files and confirming that the W&B credentials are already
+available to the `fedgnn` environment, run the primary panel with one shared
+resource-aware scheduler. The command is resumable: successful condition
+directories are skipped on restart, while failed or incomplete conditions are
+rerun. `--keep-going` lets an isolated failure leave the rest of the queue
+running. The optional beta-10 Pubmed diagnostic is intentionally not included.
+
+```bash
+cd /home/bosho/lab/codebases/fp
+PY=/home/bosho/.conda/envs/fedgnn/bin/python
+OUT=experiments/results/revision_overnight
+mkdir -p "$OUT"
+
+"$PY" scripts/validate_revision_configs.py configs/revision/*.yaml
+nohup "$PY" -u scripts/run_sweep_parallel.py \
+  --config configs/revision/cora_l1_closure.yaml \
+           configs/revision/ogbn_arxiv_l1_closure.yaml \
+           configs/revision/pubmed_l1_closure.yaml \
+           configs/revision/citeseer_l1_closure.yaml \
+  --output "$OUT" --run --max-workers 2 \
+  --gpu-min-free-mb 8192 --poll-seconds 30 --keep-going \
+  --wandb-project fedprop-tmlr-revision --wandb-mode online \
+  > "$OUT/scheduler.log" 2>&1 &
+echo $! > "$OUT/scheduler.pid"
+```
+
+Use `wandb login` once before launching online mode. If credentials or network
+access are unavailable, replace `--wandb-mode online` with `offline`; local
+W&B runs can then be uploaded later with `wandb sync`, while `config.yaml`,
+`metrics.csv`, and `result.json` remain authoritative. Monitor with
+`tail -f "$OUT/scheduler.log"` and check the process using
+`kill -0 "$(cat "$OUT/scheduler.pid")"`.

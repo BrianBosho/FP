@@ -155,3 +155,22 @@ def test_missing_shared_fields_are_not_treated_as_matching(tmp_path):
             "methods": ["method_a", "method_b"],
         }
     ]
+
+
+def test_simple_result_metadata_hashes_are_checked(tmp_path):
+    _write_run(tmp_path, "a", method="method_a")
+    _write_run(tmp_path, "b", method="method_b")
+    for name, value in (("a", "p0"), ("b", "different")):
+        path = tmp_path / name / "result.json"
+        payload = json.loads(path.read_text())
+        payload.pop("partition_hash", None)
+        payload["metadata"] = {"scientific_hashes": {"partition_hash": value}}
+        path.write_text(json.dumps(payload))
+
+    report = verify_pairing(
+        tmp_path,
+        methods=METHODS,
+        pairing_fields=("dataset", "beta", "num_clients", "model"),
+    )
+    assert not report.ok
+    assert report.mismatches[0]["field"] == "partition_hash"
