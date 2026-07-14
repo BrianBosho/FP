@@ -186,3 +186,6 @@ AGENTS.md
 CLAUDE.md
 TOOLS.md
 openclaw-workspace-state.json
+
+# Regenerated on demand by run_experiments.py --config generate_example
+/experiment_config_example.yaml
