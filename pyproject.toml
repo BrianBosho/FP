@@ -11,7 +11,7 @@ requires-python = ">=3.10"
 license = {text = "MIT"}
 
 [project.scripts]
-fedprop = "src.fedgnn.experiments.cli:main"
+fedprop = "src.fedgnn.simple_cli:main"
 
 [tool.setuptools.packages.find]
 where = ["."]

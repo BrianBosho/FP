@@ -1,0 +1,21 @@
+dataset: Cora
+method: zero_hop_owned_only
+model: GCN
+num_clients: 1
+beta: 1.0
+num_rounds: 1
+epochs: 1
+lr: 0.1
+optimizer: SGD
+decay: 0.0
+device: cpu
+partition_label_policy: all_nodes
+aggregation: fedavg_weighted
+evaluation_checkpoint: best_validation
+experiment_seed: 0
+model_architecture:
+  default:
+    hidden_dim: 16
+    num_layers: 2
+    dropout: 0.5
+    normalization: none

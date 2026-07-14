@@ -1,0 +1,106 @@
+"""Focused tests for the Ray-free reference federated loop."""
+
+from __future__ import annotations
+
+import torch
+from torch_geometric.data import Data
+
+from src.fedgnn.fl.reference import run_reference
+
+
+def _graphs() -> tuple[Data, list[Data]]:
+    torch.manual_seed(17)
+    x = torch.randn(8, 3)
+    y = torch.tensor([0, 1, 0, 1, 0, 1, 0, 1])
+    edges = torch.tensor(
+        [[0, 1, 1, 2, 2, 3, 4, 5, 5, 6, 6, 7],
+         [1, 0, 2, 1, 3, 2, 5, 4, 6, 5, 7, 6]],
+        dtype=torch.long,
+    )
+    full = Data(
+        x=x,
+        y=y,
+        edge_index=edges,
+        train_mask=torch.tensor([1, 1, 1, 1, 0, 0, 0, 0], dtype=torch.bool),
+        val_mask=torch.tensor([0, 0, 0, 0, 1, 1, 0, 0], dtype=torch.bool),
+        test_mask=torch.tensor([0, 0, 0, 0, 0, 0, 1, 1], dtype=torch.bool),
+    )
+    clients = []
+    for start in (0, 4):
+        local = Data(
+            x=x[start : start + 4].clone(),
+            y=y[start : start + 4].clone(),
+            edge_index=torch.tensor([[0, 1, 1, 2, 2, 3], [1, 0, 2, 1, 3, 2]]),
+            train_mask=torch.tensor([1, 1, 1, 1], dtype=torch.bool),
+            val_mask=torch.tensor([0, 0, 1, 1], dtype=torch.bool),
+            test_mask=torch.tensor([0, 0, 0, 0], dtype=torch.bool),
+        )
+        clients.append(local)
+    return full, clients
+
+
+def _config(**overrides):
+    config = {
+        "model_type": "GCN",
+        "model_architecture": {
+            "default": {"hidden_dim": 4, "num_layers": 2, "dropout": 0.0, "normalization": "none"}
+        },
+        "optimizer": "SGD",
+        "lr": 0.05,
+        "decay": 0.0,
+        "epochs": 1,
+        "num_rounds": 2,
+        "aggregation": "fedavg_weighted",
+        "evaluation_checkpoint": "best_validation",
+        "model_init_seed": 11,
+        "client_training_seed": 29,
+    }
+    config.update(overrides)
+    return config
+
+
+def test_reference_loop_returns_plain_metrics_and_checkpoint():
+    full, clients = _graphs()
+    result = run_reference(full, clients, _config())
+    assert result["num_clients"] == 2
+    assert result["num_rounds"] == 2
+    assert result["aggregation"] == "fedavg_weighted"
+    assert result["best_round"] in {1, 2}
+    assert len(result["rounds"]) == 2
+    assert isinstance(result["test_accuracy"], float)
+    assert all(isinstance(row["round"], int) for row in result["rounds"])
+
+
+def test_reference_loop_is_reproducible_and_does_not_mutate_inputs():
+    full, clients = _graphs()
+    original_x = full.x.clone()
+    first = run_reference(full, clients, _config())
+    second = run_reference(full, clients, _config())
+    assert first == second
+    assert torch.equal(full.x, original_x)
+
+
+def test_best_checkpoint_metrics_use_eval_mode_with_dropout():
+    full, clients = _graphs()
+    result = run_reference(full, clients, _config(model_architecture={
+        "default": {"hidden_dim": 4, "num_layers": 2, "dropout": 0.5, "normalization": "none"}
+    }))
+    assert result["validation_accuracy"] == result["best_validation_accuracy"]
+    assert result["validation_accuracy"] == result["rounds"][result["best_round"] - 1]["validation_accuracy"]
+
+
+def test_reference_loop_accepts_mean_aggregation():
+    full, clients = _graphs()
+    result = run_reference(full, clients, _config(aggregation="mean", evaluation_checkpoint="terminal"))
+    assert result["aggregation"] == "mean"
+    assert result["best_round"] == 2
+
+
+def test_reference_loop_rejects_unknown_protocol_values():
+    full, clients = _graphs()
+    try:
+        run_reference(full, clients, _config(aggregation="mystery"))
+    except ValueError as exc:
+        assert "aggregation" in str(exc)
+    else:
+        raise AssertionError("unknown aggregation should fail loudly")
