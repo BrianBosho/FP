@@ -122,13 +122,38 @@ def mask_from_not_unknown(unknown: Tensor, row: Tensor) -> Tensor:
     return ~unknown[row]
 
 
+def resolve_effective_mode(mode: str, n_nodes: int, num_edges: int,
+                           config: dict | None = None) -> str:
+    """Return the propagation mode that will actually execute.
+
+    ``mode="diffusion"`` is silently substituted with ``"chebyshev_diffusion"``
+    on large/dense graphs to avoid Taylor-series densification (see the call
+    site in ``propagate_features``). Callers that need to *record* which
+    operator actually ran (e.g. the reconstruction runner, so results aren't
+    mislabeled) must use this same resolution logic rather than duplicating it,
+    since the threshold is per-subgraph and can differ client-to-client.
+    """
+    config = config or {}
+    avg_degree = num_edges / max(n_nodes, 1)
+    if (
+        mode == "diffusion"
+        and (n_nodes > 50000 or avg_degree > 20)
+        and bool(config.get("force_chebyshev_for_large_graphs", True))
+    ):
+        return "chebyshev_diffusion"
+    return mode
+
+
 def propagate_features(x: Tensor, edge_index: Tensor, mask: Tensor, device,
                        num_iterations: int = 50, mode: str = "adjacency",
                        alpha: float = 0.5, client_id=None, log_file=None,
                        tol: float = 1e-3, config: dict | None = None,
                        init_strategy: str = "zero",
                        intrinsic_eval: bool = False,
-                       X_true: Tensor | None = None) -> Tensor | dict:
+                       X_true: Tensor | None = None,
+                       checkpoint_iters: set[int] | None = None,
+                       checkpoint_callback=None,
+                       early_stop: bool = True) -> Tensor | dict:
     """
     Improved feature propagation with logging capabilities.
 
@@ -246,18 +271,15 @@ def propagate_features(x: Tensor, edge_index: Tensor, mask: Tensor, device,
     if config is None:
         config = {}
 
-    _avg_degree = edge_index.size(1) / max(n_nodes, 1)
-    if (
-        mode == "diffusion"
-        and (n_nodes > 50000 or _avg_degree > 20)
-        and bool(config.get("force_chebyshev_for_large_graphs", True))
-    ):
+    _effective_mode = resolve_effective_mode(mode, n_nodes, edge_index.size(1), config)
+    if _effective_mode != mode:
+        _avg_degree = edge_index.size(1) / max(n_nodes, 1)
         print(
             f"[feature propagation] mode='diffusion' on {n_nodes} nodes "
             f"(avg_degree={_avg_degree:.1f}) uses mode='chebyshev_diffusion' to avoid "
             f"Taylor series L^4 densification on a dense graph."
         )
-        mode = "chebyshev_diffusion"
+    mode = _effective_mode
 
     # Clear memory before intensive matrix operations
     torch.cuda.empty_cache()
@@ -468,6 +490,13 @@ def propagate_features(x: Tensor, edge_index: Tensor, mask: Tensor, device,
         if intrinsic_eval:
             ie_residuals.append(_frob_dirichlet_residual(out, edge_index))
 
+        # Evaluator checkpoint callback (plan §15.4). Fires AFTER boundary
+        # clamping so the estimator never exposes held-out remote features via
+        # the callback. The callback must consume `out` immediately and must not
+        # retain the tensor; `out` is mutated in place on the next iteration.
+        if checkpoint_callback is not None and checkpoint_iters and iter_count in checkpoint_iters:
+            checkpoint_callback(iter_count, out)
+
         # Track diagnostics if logging is enabled
         if logging_enabled:
             # Norm Drift
@@ -479,9 +508,10 @@ def propagate_features(x: Tensor, edge_index: Tensor, mask: Tensor, device,
             var = torch.var(out, dim=0).mean().item()
             metrics["variances"].append(var)
 
-        # Compute delta for convergence
+        # Compute delta for convergence. Skipped entirely when early_stop is
+        # False (fixed-budget reconstruction runs need all checkpoints to fire).
         _check_interval = max(1, int((config or {}).get("convergence_check_interval", 1)))
-        if i % _check_interval == 0:
+        if early_stop and i % _check_interval == 0:
             if prev_out is not None:
                 delta = torch.norm(out.float() - prev_out.float()).item()
                 if bool(config.get("feature_prop_relative_tolerance", False)):
