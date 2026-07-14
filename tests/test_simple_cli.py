@@ -21,6 +21,7 @@ def test_scalar_config_resolves_method_and_explicit_seed_bundle():
     assert config["dataset_name"] == "Cora"
     assert config["model_type"] == "GCN"
     assert config["hop"] == 0
+    assert config["partition_label_policy"] == "train_only"
     assert config["seed_bundle"] == {
         "data_split": 7,
         "partition": 7,

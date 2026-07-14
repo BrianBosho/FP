@@ -9,7 +9,7 @@ lr: 0.1
 optimizer: SGD
 decay: 0.0
 device: cpu
-partition_label_policy: all_nodes
+partition_label_policy: train_only
 aggregation: fedavg_weighted
 evaluation_checkpoint: best_validation
 experiment_seed: 0

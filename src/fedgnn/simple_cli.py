@@ -247,7 +247,10 @@ def _resolve_config(raw: Mapping[str, Any]) -> dict[str, Any]:
             "device": str(config.get("device", "cpu")),
             "aggregation": str(config.get("aggregation", "fedavg_weighted")),
             "evaluation_checkpoint": str(config.get("evaluation_checkpoint", "best_validation")),
-            "partition_label_policy": str(config.get("partition_label_policy", "all_nodes")),
+            # The new paper path must not silently use validation/test labels
+            # when constructing Dirichlet client assignments. Legacy callers
+            # retain their explicit all_nodes configuration separately.
+            "partition_label_policy": str(config.get("partition_label_policy", "train_only")),
             "use_pe": _as_bool(config.get("use_pe", False)),
             "use_wandb": False,
             "wandb_mode": "disabled",
