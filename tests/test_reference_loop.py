@@ -69,6 +69,10 @@ def test_reference_loop_returns_plain_metrics_and_checkpoint():
     assert len(result["rounds"]) == 2
     assert isinstance(result["test_accuracy"], float)
     assert all(isinstance(row["round"], int) for row in result["rounds"])
+    assert result["metadata"]["device"] == "cpu"
+    assert result["metadata"]["data"]["client_count"] == 2
+    assert result["metadata"]["model"]["parameter_count"] > 0
+    assert result["metadata"]["timing_seconds"]["total"] >= 0.0
 
 
 def test_reference_loop_is_reproducible_and_does_not_mutate_inputs():
@@ -76,7 +80,15 @@ def test_reference_loop_is_reproducible_and_does_not_mutate_inputs():
     original_x = full.x.clone()
     first = run_reference(full, clients, _config())
     second = run_reference(full, clients, _config())
-    assert first == second
+    # Wall-clock metadata is expected to differ slightly; scientific outputs
+    # and the immutable git/device/data fields must remain identical.
+    assert {key: value for key, value in first.items() if key != "metadata"} == {
+        key: value for key, value in second.items() if key != "metadata"
+    }
+    assert first["metadata"]["git"] == second["metadata"]["git"]
+    assert first["metadata"]["device"] == second["metadata"]["device"]
+    assert first["metadata"]["model"] == second["metadata"]["model"]
+    assert first["metadata"]["data"] == second["metadata"]["data"]
     assert torch.equal(full.x, original_x)
 
 

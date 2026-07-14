@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from numbers import Integral
+import time
 from typing import Any, Mapping, Sequence
 
 import torch
@@ -33,6 +34,7 @@ from src.fedgnn.models import (
     get_model_config,
 )
 from src.fedgnn.utils.rng import fork_global_rng, seed_all
+from src.fedgnn.reproducibility import collect_reproducibility_metadata
 
 
 def _as_int(value: Any, name: str) -> int:
@@ -243,6 +245,7 @@ def run_reference(
     if checkpoint not in {"best_validation", "terminal"}:
         raise ValueError("evaluation_checkpoint must be 'best_validation' or 'terminal'")
 
+    run_started = time.perf_counter()
     target = torch.device(device)
     full = deepcopy(full_data).to(target)
     clients = [deepcopy(item).to(target) for item in client_data]
@@ -262,8 +265,11 @@ def run_reference(
     best_accuracy = float("-inf")
     best_round = 0
     base_training_seed = _seed(config, "client_training_seed")
+    training_seconds = 0.0
+    evaluation_seconds = 0.0
 
     for round_index in range(1, rounds + 1):
+        training_started = time.perf_counter()
         local_models: list[torch.nn.Module] = []
         client_metrics: list[dict[str, float | int]] = []
         sample_counts: list[int] = []
@@ -282,8 +288,11 @@ def run_reference(
         else:
             weights = [1.0 / len(local_models)] * len(local_models)
         _aggregate(global_model, local_models, weights)
+        training_seconds += time.perf_counter() - training_started
+        evaluation_started = time.perf_counter()
         val_loss, val_accuracy = _masked_metrics(global_model, full, "val_mask")
         _, test_accuracy = _masked_metrics(global_model, full, "test_mask")
+        evaluation_seconds += time.perf_counter() - evaluation_started
         round_metrics = {
             "round": round_index,
             "validation_loss": val_loss,
@@ -300,6 +309,7 @@ def run_reference(
 
     if checkpoint == "best_validation" and best_state is not None:
         global_model.load_state_dict(best_state)
+    evaluation_started = time.perf_counter()
     final_val_loss, final_val_accuracy = _masked_metrics(global_model, full, "val_mask")
     final_test_loss, final_test_accuracy = _masked_metrics(global_model, full, "test_mask")
     global_true, global_pred = _prediction_pair(global_model, full, "test_mask")
@@ -307,6 +317,17 @@ def run_reference(
         index: _prediction_pair(global_model, data, "test_mask")
         for index, data in enumerate(clients)
     }
+    evaluation_seconds += time.perf_counter() - evaluation_started
+    metadata = collect_reproducibility_metadata(
+        config=config,
+        device=target,
+        model=global_model,
+        full_data=full,
+        client_data=clients,
+        total_seconds=time.perf_counter() - run_started,
+        training_seconds=training_seconds,
+        evaluation_seconds=evaluation_seconds,
+    )
     return {
         "model_type": chosen_model_type,
         "dataset": dataset_name,
@@ -321,6 +342,7 @@ def run_reference(
         "validation_accuracy": final_val_accuracy,
         "test_loss": final_test_loss,
         "test_accuracy": final_test_accuracy,
+        "metadata": metadata,
         "evaluation": {
             "global_test": compute_classification_metrics(global_true, global_pred),
             "client_test": summarize_client_predictions(client_predictions),

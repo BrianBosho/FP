@@ -12,17 +12,18 @@ python -m pip install -e . --no-deps
 # Keep all generated data outside this checkout.
 export FEDPROP_HOME="$HOME/lab/experiment_store/fedprop"
 
-# Validate, inspect, run, and find the result.
-fedprop doctor
-fedprop plan configs/studies/cora_smoke.yaml
-fedprop run configs/studies/cora_smoke.yaml
-fedprop runs --study cora_smoke
+# Run one fully specified experiment.
+fedprop --config configs/simple/cora.yaml --output "$FEDPROP_HOME/cora_zero_hop"
+
+# Expand a small sweep outside the core runner when needed.
+python scripts/run_sweep.py --config configs/sweeps/cora_smoke.yaml \
+  --output "$FEDPROP_HOME/cora_smoke"
 ```
 
-Repeating the same `fedprop run` command verifies and skips existing successful
-runs. Each atomic run saves requested/resolved configuration, streamed metrics,
-logs, summary, checksums, and provenance under
-`$FEDPROP_HOME/runs/<study>/<run_id>/`.
+Each scalar run writes `config.yaml`, streamed `metrics.csv`, and an atomic
+`result.json` under the requested output directory. The result includes the
+resolved seed bundle, checkpoint choice, evaluation metrics, and lightweight
+provenance/compute metadata.
 
 For the storage and schema contract, see
 [`docs/experiment_workflow.md`](docs/experiment_workflow.md) and
@@ -44,21 +45,17 @@ installed PyTorch/CUDA build; use the matching wheel index from
 
 ## The experiment interface
 
-Use only these commands for new experiments:
+The core has one command for one scalar configuration:
 
 ```bash
-fedprop doctor                              # check the environment
-fedprop plan configs/studies/cora_smoke.yaml # validate and expand a study
-fedprop run configs/studies/cora_smoke.yaml  # run or resume it
-fedprop runs --study cora_smoke              # list indexed runs
-fedprop show <run-id> --study cora_smoke      # inspect one run
-fedprop verify --study cora_smoke             # verify stored checksums
+fedprop --config configs/simple/cora.yaml --output "$FEDPROP_HOME/cora_zero_hop"
 ```
 
-Create new study specifications in `configs/studies/`; shared defaults live in
-`configs/defaults.yaml`. See [`docs/experiment_workflow.md`](docs/experiment_workflow.md)
-for the workflow and [`docs/result_schema.md`](docs/result_schema.md) for the
-run-bundle contract.
+Lists and Cartesian products belong in `scripts/run_sweep.py`; the core rejects
+them so one config always means one experiment. Use `--dry-run` to inspect a
+plan and the default resume behavior to skip only matching successful results.
+The historical study/run-store commands remain available only through legacy
+modules for old-result recovery.
 
 ## Legacy notice
 

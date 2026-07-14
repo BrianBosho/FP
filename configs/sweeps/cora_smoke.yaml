@@ -1,0 +1,25 @@
+# Small sequential smoke sweep. Each expanded condition is one scalar run.
+dataset: Cora
+model: GCN
+num_clients: 2
+beta: 1.0
+num_rounds: 1
+epochs: 1
+lr: 0.1
+optimizer: SGD
+decay: 0.0
+device: cpu
+partition_label_policy: train_only
+aggregation: fedavg_weighted
+evaluation_checkpoint: best_validation
+model_architecture:
+  default:
+    hidden_dim: 16
+    num_layers: 2
+    dropout: 0.5
+    normalization: none
+sweep:
+  experiment_seed: [0, 1]
+  method:
+    - zero_hop_owned_only
+    - zero_fill_augmented

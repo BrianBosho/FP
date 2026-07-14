@@ -15,39 +15,53 @@ python -m pip install -r requirements.txt
 python -m pip install -e . --no-deps
 ```
 
-## Run
+## Run one experiment
 
 ```bash
-fedprop doctor
-fedprop plan configs/studies/cora_smoke.yaml
-fedprop run configs/studies/cora_smoke.yaml
-fedprop runs --study cora_smoke
-fedprop show <run-id>
+fedprop --config configs/simple/cora.yaml \
+  --output "$FEDPROP_HOME/cora_zero_hop"
 ```
 
-Repeating `fedprop run` resumes by default: a verified successful run is skipped.
-Each matrix element is expanded into a scalar, one-seed atomic run. The default
-launcher is sequential because Ray already parallelizes clients within a run.
+One config always means one scalar experiment. It writes `config.yaml`,
+`metrics.csv`, and an atomic `result.json` in the requested output directory.
+The result includes the resolved seed bundle, checkpoint selection, evaluation
+metrics, and lightweight provenance/compute metadata.
 
-Canonical study YAMLs use stable scientific method IDs and an explicit seed
-schedule. The effective seed bundle is written into every resolved run config.
-All output paths and tracking settings are excluded from scientific identity.
+## Run a sweep
+
+Keep lists and Cartesian products outside the core runner:
+
+```bash
+python scripts/run_sweep.py \
+  --config configs/sweeps/cora_smoke.yaml \
+  --output "$FEDPROP_HOME/cora_smoke" \
+  --dry-run
+```
+
+Remove `--dry-run` to execute sequentially. Successful runs are skipped only
+when their saved scalar config still matches the planned condition. Use
+`--keep-going` to retain failures and continue through the remaining cells.
+
+Scalar YAMLs use stable scientific method IDs and explicit seed fields. Sweep
+dimensions are expanded by `scripts/run_sweep.py`; the effective seed bundle is
+written into every resolved run config. Output paths and tracking settings are
+not scientific inputs.
 
 ## Storage contract
 
 ```text
 $FEDPROP_HOME/
-├── attempts/<study>/<run>/<attempt>/  # running, failed, or interrupted work
-├── runs/<study>/<run>/                # validated immutable successes
-├── index/runs.csv                     # disposable, atomically rebuilt index
-├── cache/
-├── wandb/
-└── legacy/inventory/
+└── cora_smoke/
+    ├── .sweep_configs/                # generated scalar configs
+    └── run_0001_.../
+        ├── config.yaml
+        ├── metrics.csv
+        └── result.json
 ```
 
-`manifest.json` in an immutable successful run is the source of truth.
-`index/runs.csv` is derived and may be deleted and rebuilt at any time. Workers
-never append to the shared CSV.
+Each result directory is self-describing; no database or global index is
+required. Historical study/run-store outputs remain available for recovery but
+are not the new evidence path.
 
 Legacy scripts remain locked. `FEDPROP_ALLOW_LEGACY_RUN=1` exists for focused
 compatibility tests and historical recovery, not for new paper evidence.
