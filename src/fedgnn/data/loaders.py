@@ -1,7 +1,7 @@
 """Data loading utilities for federated graph learning."""
 
 from src.fedgnn.data.datasets import GraphDataset
-from src.fedgnn.data.partitioning import partition_data
+from src.fedgnn.data.partitioning import partition_data_with_logs
 from src.fedgnn.data.shard_cache import (
     build_cache_payload,
     get_cache_dir,
@@ -97,7 +97,7 @@ def load_and_split(
             return data, dataset, refs, refs
 
     t2 = time.perf_counter()
-    clients_data, test_data, split_data_indexes = partition_data(
+    clients_data, test_data, split_data_indexes = partition_data_with_logs(
         data,
         num_clients,
         beta,
@@ -201,7 +201,7 @@ def load_and_split_with_khop(name: str, device, num_clients: int = 10, beta: flo
 
     # Pass config to partition_data
     t_pt = time.perf_counter()
-    clients_data, test_data, _ = partition_data(
+    clients_data, test_data, _ = partition_data_with_logs(
         data,
         num_clients,
         beta,
@@ -290,7 +290,7 @@ def load_and_split_with_feature_prop(name: str, device, num_clients: int = 10, b
     data, dataset = load_dataset(
         name, device, config=config, materialized_inputs=materialized_inputs
     )
-    clients_data, test_data, _ = partition_data(
+    clients_data, test_data, _ = partition_data_with_logs(
         data,
         num_clients,
         beta,

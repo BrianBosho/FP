@@ -14,7 +14,7 @@ from pathlib import Path
 
 
 try:
-    from src.fedgnn.utils.run import cuda_usable as _cuda_usable
+    from src.fedgnn.utils.device import cuda_usable as _cuda_usable
 except ImportError:
     def _cuda_usable() -> bool:
         if not torch.cuda.is_available():

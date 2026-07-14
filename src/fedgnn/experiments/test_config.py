@@ -2,7 +2,7 @@
 
 import yaml
 import os
-from src.fedgnn.data.partitioning import partition_data
+from src.fedgnn.data.partitioning import partition_data_with_logs
 from src.fedgnn.data.datasets import GraphDataset
 
 def test_config_passing():
@@ -30,7 +30,7 @@ def test_config_passing():
     
     # Try to partition with config
     try:
-        _, _, _ = partition_data(
+        _, _, _ = partition_data_with_logs(
             data, 
             2,  # num_clients 
             1.0,  # beta
@@ -76,4 +76,4 @@ def test_config_passing():
         raise
 
 if __name__ == "__main__":
-    test_config_passing() 
+    test_config_passing()

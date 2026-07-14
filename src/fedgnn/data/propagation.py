@@ -184,6 +184,17 @@ def propagate_features(x: Tensor, edge_index: Tensor, mask: Tensor, device,
             - "neighbor": Unlabeled nodes initialized to average of neighboring labeled features
     """
     DEVICE = device
+    # Keep the user-facing request separate from the operator selected for the
+    # actual graph.  Large/dense diffusion graphs may be routed through the
+    # matrix-free Chebyshev implementation; callers must be able to audit that
+    # substitution from either diagnostics or intrinsic-evaluation results.
+    requested_mode = mode
+    # Normalize once before diagnostics are initialized.  Logging needs the
+    # optional config too (for ``log_feature_prop_energy``), so leaving this
+    # until the matrix-construction block made the documented ``config=None``
+    # default fail only when logging was enabled.
+    if config is None:
+        config = {}
     x = x.to(DEVICE)
     mask = mask.bool().to(DEVICE)
     edge_index = edge_index.to(DEVICE)
@@ -201,7 +212,10 @@ def propagate_features(x: Tensor, edge_index: Tensor, mask: Tensor, device,
             "nodes_known": mask.sum().item(),
             "nodes_unknown": (x.size(0) - mask.sum()).item(),
             "num_edges": edge_index.size(1),
-            "mode": mode,
+            # ``mode`` is retained as the historical/requested field.  The
+            # resolved operator is filled in below once graph size is known.
+            "mode": requested_mode,
+            "requested_mode": requested_mode,
             "alpha": alpha,
             "deltas": [],
             "residuals": [],
@@ -268,10 +282,9 @@ def propagate_features(x: Tensor, edge_index: Tensor, mask: Tensor, device,
 
     # Compute propagation matrix once
     n_nodes = x.size(0)
-    if config is None:
-        config = {}
-
-    _effective_mode = resolve_effective_mode(mode, n_nodes, edge_index.size(1), config)
+    _effective_mode = resolve_effective_mode(requested_mode, n_nodes, edge_index.size(1), config)
+    if logging_enabled:
+        metrics["effective_mode"] = _effective_mode
     if _effective_mode != mode:
         _avg_degree = edge_index.size(1) / max(n_nodes, 1)
         print(
@@ -409,6 +422,8 @@ def propagate_features(x: Tensor, edge_index: Tensor, mask: Tensor, device,
                 "n_iters": 1,
                 "converged": True,
                 "wall_time": _wall_time,
+                "requested_mode": requested_mode,
+                "effective_mode": mode,
                 "residuals": [],
                 "intrinsic_metrics": _compute_intrinsic_metrics(out, X_true, _unknown, edge_index),
             }
@@ -549,6 +564,8 @@ def propagate_features(x: Tensor, edge_index: Tensor, mask: Tensor, device,
             "n_iters": iter_count,
             "converged": did_converge,
             "wall_time": _wall_time,
+            "requested_mode": requested_mode,
+            "effective_mode": mode,
             "residuals": ie_residuals,
         }
         if X_true is not None:

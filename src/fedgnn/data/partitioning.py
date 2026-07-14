@@ -1,14 +1,16 @@
 """Data partitioning utilities for federated learning."""
 
+import os
 import torch
 import numpy as np
 from torch_geometric.data import Data
 from torch_geometric.utils import k_hop_subgraph
 from src.fedgnn.data.propagation import propagate_features, compute_dirichlet_energy
 from src.fedgnn.data.positional_encoding import generate_rfp_encoding
+from src.fedgnn.data.imputation import transform_client_subgraph
 import torch.nn.functional as F
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from src.fedgnn.utils.run import cuda_usable, resolve_torch_device
+from src.fedgnn.utils.device import cuda_usable, resolve_torch_device
 
 try:
     from omegaconf import ListConfig
@@ -443,12 +445,51 @@ def make_partition_assignment(
     return validate_partition_assignment(split_data_indexes, int(data.num_nodes), num_clients)
 
 
+def build_client_graphs(
+    data: Data,
+    split_data_indexes: list[list[int]],
+    device,
+    *,
+    hop: int = 0,
+    full_data: bool = False,
+    fulltraining_flag: bool = False,
+    mode: str = "propagation",
+) -> tuple[list[Data], list[Data]]:
+    """Construct initial and communicated client graphs from an assignment.
+
+    This boundary is deliberately free of partition draws, propagation, PE,
+    logging, and result-directory handling. The assignment is validated before
+    any graph is materialized so callers can safely reuse a persisted split.
+    """
+    normalized = validate_partition_assignment(
+        split_data_indexes, int(data.num_nodes), len(split_data_indexes)
+    )
+    initial_subgraphs = [create_subgraph(data, indices, device) for indices in normalized]
+    if hop > 0:
+        clients_data = [
+            create_k_hop_subgraph(
+                data,
+                normalized[client_id],
+                hop,
+                device,
+                full_data,
+                fulltraining_flag,
+                imputation_method=mode,
+            )[0]
+            for client_id in range(len(normalized))
+        ]
+    else:
+        clients_data = initial_subgraphs
+    return clients_data, initial_subgraphs
+
+
 def partition_data(data: Data, num_clients: int, beta: float, device, hop: int = 0,
                    use_feature_prop: bool = False, full_data: bool = False, fulltraining_flag: bool = False,
                    mode: str = "propagation", use_pe: bool = True, pe_r: int = 64, pe_P: int = 16,
                    config: dict = None, return_masks: bool = False,
                    timing_sink: dict | None = None,
-                   partition_assignment=None) -> tuple[list, list, list]:
+                   partition_assignment=None,
+                   propagation_log_dir: str | None = None) -> tuple[list, list, list]:
     if fulltraining_flag:
         print("[C3] WARNING: fulltraining_flag=True — this is an ORACLE baseline that "
               "includes cross-client label leakage. Do not use as a federated condition.")
@@ -555,32 +596,25 @@ def partition_data(data: Data, num_clients: int, beta: float, device, hop: int =
             partition_label_policy=partition_label_policy,
         )
 
-    initial_subgraphs = [create_subgraph(data, indices, device) for indices in split_data_indexes]
-
-    clients_data = []
-    if hop > 0:
-        for i in range(num_clients):
-            subgraph, node_map, mapping = create_k_hop_subgraph(data, split_data_indexes[i], hop, device, full_data, fulltraining_flag, imputation_method=mode)
-            clients_data.append(subgraph)
-    else:
-        clients_data = initial_subgraphs
+    clients_data, initial_subgraphs = build_client_graphs(
+        data,
+        split_data_indexes,
+        device,
+        hop=hop,
+        full_data=full_data,
+        fulltraining_flag=fulltraining_flag,
+        mode=mode,
+    )
 
     use_pe = use_feature_prop and _as_bool(use_pe)
 
-    # Setup logging if needed
-    if use_feature_prop:
+    # Propagation diagnostics are deliberately opt-in.  The default partition
+    # primitive must not create directories or write files; the legacy loader
+    # path uses partition_data_with_logs() below when it needs these artifacts.
+    if use_feature_prop and propagation_log_dir is not None:
         timestamp = time.strftime("%Y%m%d-%H%M%S")
         experiment_id = f"prop_exp_{timestamp}_{mode}_beta_{beta}_hop_{hop}"
-
-        # Determine logs directory from config or use default
-        if config is not None and "results_dir" in config:
-            # Use results directory from config if available
-            results_dir = config.get("results_dir")
-            logs_dir = os.path.join(results_dir, "propagation_stats")
-        else:
-            # Use default logs directory
-            logs_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "logs", "propagation_stats")
-
+        logs_dir = os.path.join(propagation_log_dir, "propagation_stats")
         os.makedirs(logs_dir, exist_ok=True)
         json_file = os.path.join(logs_dir, f"{experiment_id}.json")
         experiment_data = {
@@ -603,7 +637,7 @@ def partition_data(data: Data, num_clients: int, beta: float, device, hop: int =
     # to the shared json_file (original behaviour). In the parallel path each
     # client gets its own temp file to avoid a read-modify-write race; the temp
     # files are merged back into json_file after all workers finish.
-    if use_feature_prop:
+    if use_feature_prop and propagation_log_dir is not None:
         if fp_max_concurrent == 1:
             client_log_files = [json_file] * num_clients
         else:
@@ -654,7 +688,7 @@ def partition_data(data: Data, num_clients: int, beta: float, device, hop: int =
 
     # Merge per-client temp logs into the main experiment JSON (parallel path only).
     # This must run regardless of whether a timing_sink was supplied.
-    if fp_max_concurrent != 1 and use_feature_prop:
+    if fp_max_concurrent != 1 and use_feature_prop and propagation_log_dir is not None:
         with open(json_file, 'r') as f:
             experiment_data = json.load(f)
         all_metrics = []
@@ -685,7 +719,7 @@ def partition_data(data: Data, num_clients: int, beta: float, device, hop: int =
     else:
         print(f"✓ Subgraphs staying on {DEVICE} (keep_data_on_gpu=True)")
 
-    if use_feature_prop and config and config.get("debug", False):
+    if use_feature_prop and propagation_log_dir is not None and config and config.get("debug", False):
         print(f"Feature propagation logs saved to: {json_file}")
 
     if return_masks:
@@ -701,6 +735,31 @@ def partition_data(data: Data, num_clients: int, beta: float, device, hop: int =
         return final_subgraphs, initial_subgraphs, split_data_indexes, client_masks
 
     return final_subgraphs, initial_subgraphs, split_data_indexes
+
+
+def partition_data_with_logs(*args, config: dict | None = None, **kwargs):
+    """Compatibility wrapper for callers that explicitly need FP diagnostics.
+
+    ``partition_data`` is the platform-free data primitive and does not write
+    files. The historical runner still expects propagation statistics under
+    ``results_dir`` (or the old repository-level fallback), so that behavior is
+    isolated here rather than hidden inside partitioning and graph creation.
+    """
+    cfg = dict(config or {})
+    results_dir = cfg.get("results_dir")
+    if results_dir:
+        log_root = str(results_dir)
+    else:
+        log_root = os.path.join(
+            os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+            "logs",
+        )
+    return partition_data(
+        *args,
+        config=cfg,
+        propagation_log_dir=log_root,
+        **kwargs,
+    )
 
 
 
@@ -762,61 +821,13 @@ def reset_subgraph_features2(subset_data: Data, mapping: torch.Tensor, full_data
     Returns:
         Data: New PyG Data object with reset features for non-original nodes
     """
-    # Create mask for original nodes in the subgraph
-    subset_mask = torch.zeros(subset_data.num_nodes, dtype=torch.bool)
-    subset_mask[mapping] = True
-
-    if full_data:
-        # Keep all features as they are
-        reset_x = subset_data.x.clone()
-        reset_y = subset_data.y.clone()
-    elif imputation_method == "client_mean":
-        reset_y = subset_data.y.clone()
-        # Initialize non-original nodes with the mean of original nodes' features
-        reset_x = torch.zeros_like(subset_data.x)
-        if subset_mask.sum() > 0:
-            mean_features = subset_data.x[subset_mask].mean(dim=0)
-            reset_x[:] = mean_features
-        # Preserve original nodes' features
-        reset_x[subset_mask] = subset_data.x[subset_mask]
-    else:
-        reset_y = subset_data.y.clone()
-        # Initialize with zeros and only copy original nodes' data
-        reset_x = torch.zeros_like(subset_data.x)
-        reset_x[subset_mask] = subset_data.x[subset_mask]
-
-    if fulltraining_flag:
-        # Use all masks from the expanded subgraph
-        reset_train_mask = subset_data.train_mask.clone()
-        reset_val_mask = subset_data.val_mask.clone()
-        reset_test_mask = subset_data.test_mask.clone()
-    else:
-        # Create new masks based on the mapping (original nodes only)
-        reset_train_mask = torch.zeros(subset_data.num_nodes, dtype=torch.bool)
-        reset_val_mask = torch.zeros(subset_data.num_nodes, dtype=torch.bool)
-        reset_test_mask = torch.zeros(subset_data.num_nodes, dtype=torch.bool)
-
-        # Set the masks for original nodes only
-        for orig_idx in mapping:
-            if subset_data.train_mask[orig_idx]:
-                reset_train_mask[orig_idx] = True
-            if subset_data.val_mask[orig_idx]:
-                reset_val_mask[orig_idx] = True
-            if subset_data.test_mask[orig_idx]:
-                reset_test_mask[orig_idx] = True
-
-    # Create new Data object
-    reset_data = Data(
-        x=reset_x,
-        y=reset_y,
-        train_mask=reset_train_mask,
-        val_mask=reset_val_mask,
-        test_mask=reset_test_mask,
-        edge_index=subset_data.edge_index,
-        mapping=mapping
+    return transform_client_subgraph(
+        subset_data,
+        mapping,
+        full_data=full_data,
+        fulltraining_flag=fulltraining_flag,
+        imputation_method=imputation_method,
     )
-
-    return reset_data
 def prepare_expanded_subgraph_for_propagation(original_subgraph: Data, expanded_subgraph: Data, mapping: torch.Tensor):
     """
     Prepares expanded subgraph for feature propagation by:
