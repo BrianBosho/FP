@@ -197,6 +197,7 @@ class PairingReport:
     malformed: list[dict[str, str]]
     missing: list[dict[str, Any]]
     duplicates: list[dict[str, Any]]
+    missing_shared: list[dict[str, Any]]
     mismatches: list[dict[str, Any]]
 
     @property
@@ -206,6 +207,7 @@ class PairingReport:
             or self.malformed
             or self.missing
             or self.duplicates
+            or self.missing_shared
             or self.mismatches
         ) and bool(self.groups)
 
@@ -220,6 +222,7 @@ class PairingReport:
             "malformed": self.malformed,
             "missing": self.missing,
             "duplicates": self.duplicates,
+            "missing_shared": self.missing_shared,
             "mismatches": self.mismatches,
         }
 
@@ -312,6 +315,7 @@ def verify_pairing(
     groups: list[dict[str, Any]] = []
     missing: list[dict[str, Any]] = []
     duplicates: list[dict[str, Any]] = []
+    missing_shared: list[dict[str, Any]] = []
     mismatches: list[dict[str, Any]] = []
     for key in sorted(grouped):
         runs = grouped[key]
@@ -342,6 +346,19 @@ def verify_pairing(
             for run in runs:
                 value = _lookup({"config": run.config, "result": run.result}, field)
                 values.setdefault(_canonical(value), []).append(run.method)
+            absent_methods = sorted(
+                run.method
+                for run in runs
+                if _lookup({"config": run.config, "result": run.result}, field) is _MISSING
+            )
+            if absent_methods:
+                missing_shared.append(
+                    {
+                        "key": display_keys[key],
+                        "field": field,
+                        "methods": absent_methods,
+                    }
+                )
             if len(values) > 1:
                 mismatches.append(
                     {
@@ -363,6 +380,7 @@ def verify_pairing(
         malformed=malformed,
         missing=missing,
         duplicates=duplicates,
+        missing_shared=missing_shared,
         mismatches=mismatches,
     )
 
@@ -377,6 +395,7 @@ def format_report(report: PairingReport) -> str:
     for title, entries in (
         ("missing cells", report.missing),
         ("duplicate cells", report.duplicates),
+        ("missing shared fields", report.missing_shared),
         ("shared-field mismatches", report.mismatches),
         ("failed runs", report.failures),
         ("malformed runs", report.malformed),

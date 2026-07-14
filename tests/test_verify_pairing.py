@@ -132,3 +132,26 @@ def test_cli_json_output_and_nonzero_on_incomplete_panel(tmp_path, capsys):
     payload = json.loads(capsys.readouterr().out)
     assert payload["ok"] is False
     assert payload["missing"][0]["methods"] == ["method_b"]
+
+
+def test_missing_shared_fields_are_not_treated_as_matching(tmp_path):
+    first = _write_run(tmp_path, "a", method="method_a")
+    second = _write_run(tmp_path, "b", method="method_b")
+    for path in (first, second):
+        payload = json.loads((path / "result.json").read_text())
+        payload.pop("partition_hash", None)
+        (path / "result.json").write_text(json.dumps(payload))
+
+    report = verify_pairing(
+        tmp_path,
+        methods=METHODS,
+        pairing_fields=("dataset", "beta", "num_clients", "model"),
+    )
+    assert not report.ok
+    assert report.missing_shared == [
+        {
+            "key": {"dataset": "Cora", "beta": 1.0, "num_clients": 2, "model": "GCN"},
+            "field": "partition_hash",
+            "methods": ["method_a", "method_b"],
+        }
+    ]
