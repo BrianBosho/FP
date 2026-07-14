@@ -4,6 +4,7 @@ import pytest
 import torch
 
 from src.fedgnn.evaluation import (
+    compute_binary_ranking_metrics,
     compute_classification_metrics,
     summarize_client_predictions,
 )
@@ -92,3 +93,49 @@ def test_invalid_shapes_lengths_and_tail_fraction_fail_loudly():
         compute_classification_metrics([[0, 1]], [[0, 1]])
     with pytest.raises(ValueError, match="interval"):
         summarize_client_predictions([([0], [0])], lower_tail_fraction=0)
+
+
+def test_binary_ranking_perfect_scores_and_classification_optional_path():
+    y_true = [0, 1, 0, 1]
+    y_score = [0.1, 0.9, 0.2, 0.8]
+    ranking = compute_binary_ranking_metrics(torch.tensor(y_true), torch.tensor(y_score))
+    assert ranking["roc_auc"] == pytest.approx(1.0)
+    assert ranking["average_precision"] == pytest.approx(1.0)
+
+    metrics = compute_classification_metrics(y_true, [0, 1, 0, 0], y_score=y_score)
+    assert metrics["roc_auc"] == pytest.approx(1.0)
+    assert metrics["average_precision"] == pytest.approx(1.0)
+
+
+def test_binary_ranking_ties_use_half_auc_and_grouped_average_precision():
+    # One positive and one negative at the same threshold: both metrics are
+    # defined by the tied threshold rather than arbitrary stable-sort order.
+    tied = compute_binary_ranking_metrics([1, 0], [0.5, 0.5])
+    assert tied["roc_auc"] == pytest.approx(0.5)
+    assert tied["average_precision"] == pytest.approx(0.5)
+
+    # AP = (1/2)*1 + (1/2)*(2/3) for positives at ranks 1 and 3.
+    hand = compute_binary_ranking_metrics([1, 0, 1], [0.9, 0.8, 0.1])
+    assert hand["roc_auc"] == pytest.approx(0.5)
+    assert hand["average_precision"] == pytest.approx(5 / 6)
+
+
+def test_binary_ranking_empty_and_one_class_are_undefined():
+    assert compute_binary_ranking_metrics([], []) == {
+        "roc_auc": None,
+        "average_precision": None,
+    }
+    assert compute_binary_ranking_metrics([1, 1], [0.1, 0.2]) == {
+        "roc_auc": None,
+        "average_precision": None,
+    }
+    metrics = compute_classification_metrics([1, 1], [1, 1], y_score=[0.1, 0.2])
+    assert metrics["roc_auc"] is None
+    assert metrics["average_precision"] is None
+
+
+def test_binary_ranking_rejects_bad_scores():
+    with pytest.raises(ValueError, match="same length"):
+        compute_binary_ranking_metrics([0, 1], [0.5])
+    with pytest.raises(ValueError, match="finite"):
+        compute_binary_ranking_metrics([0, 1], [0.5, float("nan")])

@@ -92,8 +92,10 @@ The simple path writes `config.yaml`, streamed `metrics.csv`, and atomic
 - best-validation or terminal checkpoint policy and selected round;
 - global and client evaluation summaries, including macro-F1 and balanced
   accuracy;
-- lightweight metadata: Git state, device, wall-clock phases, model size,
-  and realized client/partition counts.
+- provenance metadata: Git state, device, phase timings, model and initial-state
+  hashes, split/partition/graph hashes, client/partition/boundary counts, peak
+  resource observations, theoretical communication bytes, and (for feature
+  propagation) requested/effective operator identity.
 
 ### Legacy result
 

@@ -1,17 +1,24 @@
 """Small, dependency-light metadata helpers for local experiment outputs.
 
 The helpers here intentionally use only the standard library and duck typing.
-They do not import the experiment platform, Ray, W&B, pandas, or PyTorch.  A
-caller may pass a PyTorch model/Data object, but only the tiny interfaces used
-below are inspected.
+They do not import the experiment platform, Ray, W&B, or pandas. A caller may
+pass a PyTorch model/Data object; CUDA peak memory is queried opportunistically
+at collection time when PyTorch is already available.
 """
 
 from __future__ import annotations
 
 import subprocess
 import time
+import hashlib
+import json
 from pathlib import Path
 from typing import Any, Mapping, Sequence
+
+try:
+    import resource
+except ImportError:  # pragma: no cover - Windows does not expose getrusage.
+    resource = None
 
 
 def _repo_root() -> Path:
@@ -49,11 +56,138 @@ def _parameter_summary(model: Any) -> dict[str, int] | None:
         return None
 
 
+def _json_hash(payload: Any) -> str:
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _tensor_bytes(value: Any) -> tuple[str, list[int], bytes] | None:
+    """Convert a tensor-like object to deterministic dtype/shape/raw bytes."""
+    try:
+        item = value.detach().cpu().contiguous() if hasattr(value, "detach") else value
+        if hasattr(item, "numpy"):
+            array = item.numpy()
+            return str(getattr(item, "dtype", array.dtype)), list(array.shape), array.tobytes()
+    except (AttributeError, TypeError, ValueError):
+        return None
+    return None
+
+
+def _tensor_hash(value: Any) -> str | None:
+    converted = _tensor_bytes(value)
+    if converted is None:
+        return None
+    dtype, shape, raw = converted
+    hasher = hashlib.sha256()
+    hasher.update(json.dumps({"dtype": dtype, "shape": shape}, sort_keys=True).encode("utf-8"))
+    hasher.update(b"\0")
+    hasher.update(raw)
+    return hasher.hexdigest()
+
+
+def model_state_hash(model: Any) -> str | None:
+    """Hash a model state dict without importing torch at module import time."""
+    if model is None or not callable(getattr(model, "state_dict", None)):
+        return None
+    try:
+        state = model.state_dict()
+        payload = []
+        for name in sorted(state):
+            digest = _tensor_hash(state[name])
+            if digest is None:
+                return None
+            payload.append((str(name), digest))
+        return _json_hash({"schema": "model_state_v1", "state": payload})
+    except (AttributeError, TypeError, ValueError):
+        return None
+
+
 def _length(value: Any) -> int | None:
     try:
         return int(len(value))
     except (TypeError, ValueError):
         return None
+
+
+def _id_list(value: Any) -> list[int] | None:
+    try:
+        if hasattr(value, "detach"):
+            value = value.detach().cpu().reshape(-1).tolist()
+        return sorted(int(item) for item in value)
+    except (AttributeError, TypeError, ValueError):
+        return None
+
+
+def _mask_indices(data: Any, name: str) -> list[int] | None:
+    mask = getattr(data, f"{name}_mask", None)
+    if mask is None:
+        return None
+    try:
+        if hasattr(mask, "detach"):
+            mask = mask.detach().cpu().bool()
+            return [int(index) for index in mask.nonzero(as_tuple=False).reshape(-1).tolist()]
+        return [index for index, value in enumerate(mask) if bool(value)]
+    except (AttributeError, TypeError, ValueError):
+        return None
+
+
+def _edge_pairs(data: Any) -> list[tuple[int, int]] | None:
+    edge_index = getattr(data, "edge_index", None)
+    try:
+        if hasattr(edge_index, "detach"):
+            values = edge_index.detach().cpu()
+            return [(int(a), int(b)) for a, b in zip(values[0].tolist(), values[1].tolist())]
+    except (AttributeError, TypeError, ValueError, IndexError):
+        return None
+    return None
+
+
+def _scientific_hashes(
+    config: Mapping[str, Any] | None,
+    full_data: Any,
+    client_data: Sequence[Any],
+    model_init_hash: str | None,
+) -> dict[str, str | None]:
+    config = config or {}
+    num_nodes = getattr(full_data, "num_nodes", None)
+    split_payload = {
+        "schema": "node_split_v1",
+        "num_nodes": None if num_nodes is None else int(num_nodes),
+        "splits": {name: _mask_indices(full_data, name) for name in ("train", "val", "test")},
+    }
+    split_hash = None if any(value is None for value in split_payload["splits"].values()) else _json_hash(split_payload)
+
+    ownership: list[list[int]] = []
+    graph_clients: list[dict[str, Any]] = []
+    for client in client_data:
+        owned = _id_list(getattr(client, "owned_global_ids", None))
+        if owned is None:
+            # `mapping` is local for k-hop graphs, so it is not a valid global
+            # partition assignment. Preserve the absence instead of hashing a
+            # misleading substitute.
+            owned = []
+        communicated = _id_list(getattr(client, "communicate_global_ids", None)) or []
+        ownership.append(owned)
+        graph_clients.append({
+            "owned": owned,
+            "communicated": communicated,
+            "edges": _edge_pairs(client),
+        })
+    partition_hash = _json_hash({"schema": "client_partition_v1", "assignment": ownership}) if any(ownership) else None
+    full_edges = _edge_pairs(full_data)
+    graph_hash = _json_hash({
+        "schema": "training_graph_v1",
+        "full_edges": full_edges,
+        "clients": graph_clients,
+        "method": config.get("method", config.get("data_loading_option")),
+        "hop": config.get("hop"),
+    }) if full_edges is not None else None
+    return {
+        "split_hash": split_hash,
+        "partition_hash": partition_hash,
+        "graph_hash": graph_hash,
+        "model_init_hash": model_init_hash,
+    }
 
 
 def _data_summary(full_data: Any = None, client_data: Sequence[Any] | None = None) -> dict[str, Any]:
@@ -67,11 +201,22 @@ def _data_summary(full_data: Any = None, client_data: Sequence[Any] | None = Non
         edge_index = getattr(full_data, "edge_index", None)
         if edge_index is not None and getattr(edge_index, "shape", None) is not None:
             summary["num_edges"] = int(edge_index.shape[1])
+        features = getattr(full_data, "x", None)
+        shape = getattr(features, "shape", None)
+        if shape is not None and len(shape) >= 2:
+            summary["feature_dim"] = int(shape[1])
+            summary["feature_element_bytes"] = int(
+                getattr(features, "element_size", lambda: 4)()
+            )
 
     node_counts: list[int] = []
     edge_counts: list[int] = []
     train_counts: list[int] = []
     owned_counts: list[int] = []
+    communicated_counts: list[int] = []
+    remote_counts: list[int] = []
+    boundary_edges: list[int] = []
+    boundary_fractions: list[float] = []
     for client in clients:
         num_nodes = getattr(client, "num_nodes", None)
         if num_nodes is not None:
@@ -85,17 +230,78 @@ def _data_summary(full_data: Any = None, client_data: Sequence[Any] | None = Non
         except (AttributeError, TypeError, ValueError):
             train_counts.append(0)
         mapping = getattr(client, "mapping", None)
-        mapped = _length(mapping)
+        owned_ids = _id_list(getattr(client, "owned_global_ids", None))
+        communicate_ids = _id_list(getattr(client, "communicate_global_ids", None))
+        mapped = len(owned_ids) if owned_ids is not None else _length(mapping)
         if mapped is not None:
             owned_counts.append(mapped)
+        if communicate_ids is not None:
+            communicated_counts.append(len(communicate_ids))
+            remote_counts.append(max(0, len(communicate_ids) - (len(owned_ids) if owned_ids is not None else 0)))
+        edges = _edge_pairs(client)
+        if edges is not None and owned_ids is not None:
+            owned_local = set(_id_list(getattr(client, "owned_local_ids", None)) or [])
+            if not owned_local:
+                # For the usual relabelled graph, owned nodes occupy the first
+                # len(owned_global_ids) positions when no local IDs are stored.
+                owned_local = set(range(len(owned_ids)))
+            boundary = sum((source in owned_local) != (target in owned_local) for source, target in edges)
+            boundary_edges.append(int(boundary))
+            boundary_fractions.append(float(boundary / len(edges)) if edges else 0.0)
     if node_counts:
         summary["client_node_counts"] = node_counts
+        summary["client_sizes"] = node_counts
     if edge_counts:
         summary["client_edge_counts"] = edge_counts
     summary["client_train_counts"] = train_counts
     if owned_counts:
         summary["partition_owned_counts"] = owned_counts
+        summary["owned_node_counts"] = owned_counts
+    if communicated_counts:
+        summary["communicated_node_counts"] = communicated_counts
+    if remote_counts:
+        summary["remote_node_counts"] = remote_counts
+    if boundary_edges:
+        summary["boundary_edge_counts"] = boundary_edges
+        summary["boundary_edge_fractions"] = boundary_fractions
+        summary["boundary_edges"] = int(sum(boundary_edges))
+        total_edges = int(sum(edge_counts)) if edge_counts else 0
+        summary["boundary_edge_fraction"] = float(sum(boundary_edges) / total_edges) if total_edges else 0.0
+    if owned_counts and communicated_counts:
+        summary["owned_nodes_total"] = int(sum(owned_counts))
+        summary["communicated_nodes_total"] = int(sum(communicated_counts))
+        summary["remote_nodes_total"] = int(sum(remote_counts))
+    # Derive full-graph cross-client edges when owned global IDs are available.
+    has_global_ownership = any(
+        _id_list(getattr(client, "owned_global_ids", None)) is not None
+        for client in clients
+    )
+    if full_data is not None and has_global_ownership:
+        owner: dict[int, int] = {}
+        for client_id, client in enumerate(clients):
+            for node in _id_list(getattr(client, "owned_global_ids", None)) or []:
+                owner[node] = client_id
+        full_edges = _edge_pairs(full_data) or []
+        cross = sum(1 for source, target in full_edges if source in owner and target in owner and owner[source] != owner[target])
+        summary["cross_client_edges"] = int(cross)
+        summary["cross_client_edge_fraction"] = float(cross / len(full_edges)) if full_edges else 0.0
     return summary
+
+
+def _resource_summary() -> dict[str, int | None]:
+    try:
+        # Linux reports KiB; normalize to bytes for a portable result schema.
+        cpu_bytes = None if resource is None else int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss) * 1024
+    except (AttributeError, OSError, ValueError):
+        cpu_bytes = None
+    gpu_bytes = None
+    try:
+        import torch
+        if torch.cuda.is_available():
+            gpu_bytes = int(torch.cuda.max_memory_allocated())
+    except (ImportError, AttributeError, RuntimeError):
+        pass
+    return {"peak_cpu_rss_bytes": cpu_bytes, "peak_gpu_memory_bytes": gpu_bytes}
 
 
 def collect_reproducibility_metadata(
@@ -108,6 +314,8 @@ def collect_reproducibility_metadata(
     total_seconds: float | None = None,
     training_seconds: float | None = None,
     evaluation_seconds: float | None = None,
+    model_init_hash: str | None = None,
+    num_rounds: int | None = None,
     repo: str | Path | None = None,
 ) -> dict[str, Any]:
     """Collect JSON-safe metadata for a successful local experiment."""
@@ -127,10 +335,29 @@ def collect_reproducibility_metadata(
             "evaluation": None if evaluation_seconds is None else float(evaluation_seconds),
         },
         "data": _data_summary(full_data, client_data),
+        "scientific_hashes": _scientific_hashes(config, full_data, list(client_data or []), model_init_hash),
+        "resources": _resource_summary(),
     }
     parameters = _parameter_summary(model)
     if parameters is not None:
         metadata["model"] = {"parameter_count": parameters["count"], "parameter_bytes": parameters["bytes"]}
+        rounds = int(num_rounds if num_rounds is not None else (config or {}).get("num_rounds", (config or {}).get("rounds", 1)))
+        clients = int(metadata["data"].get("client_count", 0))
+        per_round = int(parameters["bytes"] * clients * 2)
+        metadata["communication"] = {
+            "model_update_bytes_per_round": per_round,
+            "total_model_update_bytes": int(per_round * rounds),
+            "formula": "2 * client_count * model_parameter_bytes per round",
+        }
+        feature_dim = int(metadata["data"].get("feature_dim", 0))
+        feature_element_bytes = int(metadata["data"].get("feature_element_bytes", 0))
+        communicated_nodes = int(metadata["data"].get("communicated_nodes_total", 0))
+        feature_bytes = communicated_nodes * feature_dim * feature_element_bytes
+        metadata["communication"].update({
+            "feature_payload_bytes_per_round": feature_bytes,
+            "total_feature_payload_bytes": int(feature_bytes * rounds),
+            "feature_formula": "sum communicated nodes * feature_dim * element_size",
+        })
     if config is not None:
         metadata["config_seed_fields"] = {
             key: int(value) for key, value in config.items()
@@ -145,4 +372,4 @@ def monotonic_seconds() -> float:
     return time.perf_counter()
 
 
-__all__ = ["collect_reproducibility_metadata", "git_state", "monotonic_seconds"]
+__all__ = ["collect_reproducibility_metadata", "git_state", "model_state_hash", "monotonic_seconds"]

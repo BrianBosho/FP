@@ -11,6 +11,7 @@ It is the small reference path used for smoke tests and later parity checks.
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import math
 from collections.abc import Sequence
@@ -22,6 +23,12 @@ import yaml
 
 from src.fedgnn.data.loaders import load_dataset
 from src.fedgnn.data.partitioning import partition_data
+from src.fedgnn.data.propagation import resolve_effective_mode
+from src.fedgnn.analysis.baselines import (
+    harmonic_imputation,
+    known_neighbor_mean,
+    one_step_adjacency,
+)
 from src.fedgnn.fl.reference import run_reference
 from src.fedgnn.methods import method_spec
 from src.fedgnn.simple_results import ExperimentOutput
@@ -254,6 +261,11 @@ def _resolve_config(raw: Mapping[str, Any]) -> dict[str, Any]:
             "use_pe": _as_bool(config.get("use_pe", False)),
             "use_wandb": False,
             "wandb_mode": "disabled",
+            # The compact runner never changes the requested operator unless
+            # the caller opts into the legacy safety substitution explicitly.
+            "force_chebyshev_for_large_graphs": _as_bool(
+                config.get("force_chebyshev_for_large_graphs", False)
+            ),
         }
     )
 
@@ -313,6 +325,31 @@ def run_experiment(config: Mapping[str, Any], output_dir: str | Path) -> dict[st
             mode=spec.loader_key,
             config=resolved,
         )
+        if spec.remote_imputation in {
+            "known_neighbor_mean", "harmonic_exact", "one_step_adjacency"
+        }:
+            clients = _apply_analysis_baseline(clients, spec.remote_imputation)
+        propagation_contract = None
+        if spec.is_feature_propagation:
+            requested = spec.loader_key
+            effective = sorted(
+                {
+                    resolve_effective_mode(
+                        requested,
+                        int(client.num_nodes),
+                        int(client.edge_index.shape[1]),
+                        resolved,
+                    )
+                    for client in clients
+                }
+            )
+            propagation_contract = {
+                "requested_mode": requested,
+                "effective_modes": effective,
+                "operator_substitution_opt_in": bool(
+                    resolved["force_chebyshev_for_large_graphs"]
+                ),
+            }
         result = run_reference(
             data,
             clients,
@@ -344,6 +381,8 @@ def run_experiment(config: Mapping[str, Any], output_dir: str | Path) -> dict[st
             "metadata": _json_safe(result.get("metadata", {})),
             "metrics": _json_safe(result),
         }
+        if propagation_contract is not None:
+            record["propagation"] = propagation_contract
         output.finish(record)
         return record
     except Exception as exc:
@@ -354,6 +393,39 @@ def run_experiment(config: Mapping[str, Any], output_dir: str | Path) -> dict[st
             model=resolved.get("model"),
         )
         raise
+
+
+def _apply_analysis_baseline(clients: list[Any], baseline: str) -> list[Any]:
+    """Apply one reconstruction imputer to zero-filled client graphs.
+
+    This is deliberately a small adapter around the pure analysis functions;
+    it does not add a second training loop or alter the primary method
+    registry.  Each client receives a private copy so callers can compare
+    reconstruction conditions without mutating the zero-fill fixture.
+    """
+    functions = {
+        "known_neighbor_mean": known_neighbor_mean,
+        "harmonic_exact": harmonic_imputation,
+        "one_step_adjacency": one_step_adjacency,
+    }
+    try:
+        function = functions[baseline]
+    except KeyError as exc:  # pragma: no cover - only internal callers
+        raise ValueError(f"unknown analysis baseline: {baseline}") from exc
+    outputs: list[Any] = []
+    for client in clients:
+        result = copy.deepcopy(client)
+        owned_local_ids = getattr(result, "owned_local_ids", None)
+        if owned_local_ids is None:
+            raise ValueError("analysis baselines require owned_local_ids on each client graph")
+        owned_mask = torch.zeros(result.num_nodes, dtype=torch.bool, device=result.x.device)
+        owned_mask[owned_local_ids.to(result.x.device)] = True
+        imputed = function(result.x, result.edge_index, owned_mask)
+        if isinstance(imputed, tuple):
+            imputed = imputed[0]
+        result.x = imputed
+        outputs.append(result)
+    return outputs
 
 
 def main(argv: list[str] | None = None) -> int:

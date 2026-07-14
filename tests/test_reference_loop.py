@@ -73,6 +73,8 @@ def test_reference_loop_returns_plain_metrics_and_checkpoint():
     assert result["metadata"]["data"]["client_count"] == 2
     assert result["metadata"]["model"]["parameter_count"] > 0
     assert result["metadata"]["timing_seconds"]["total"] >= 0.0
+    assert len(result["metadata"]["scientific_hashes"]["model_init_hash"]) == 64
+    assert result["metadata"]["communication"]["total_model_update_bytes"] > 0
 
 
 def test_reference_loop_is_reproducible_and_does_not_mutate_inputs():
@@ -89,6 +91,7 @@ def test_reference_loop_is_reproducible_and_does_not_mutate_inputs():
     assert first["metadata"]["device"] == second["metadata"]["device"]
     assert first["metadata"]["model"] == second["metadata"]["model"]
     assert first["metadata"]["data"] == second["metadata"]["data"]
+    assert first["metadata"]["scientific_hashes"] == second["metadata"]["scientific_hashes"]
     assert torch.equal(full.x, original_x)
 
 

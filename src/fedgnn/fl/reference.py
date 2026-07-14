@@ -34,7 +34,7 @@ from src.fedgnn.models import (
     get_model_config,
 )
 from src.fedgnn.utils.rng import fork_global_rng, seed_all
-from src.fedgnn.reproducibility import collect_reproducibility_metadata
+from src.fedgnn.reproducibility import collect_reproducibility_metadata, model_state_hash
 
 
 def _as_int(value: Any, name: str) -> int:
@@ -259,6 +259,7 @@ def run_reference(
     with fork_global_rng():
         seed_all(init_seed)
         global_model = _build_model(chosen_model_type, input_dim, num_classes, dataset_name, config).to(target)
+    initial_model_hash = model_state_hash(global_model)
 
     rounds_metrics: list[dict[str, Any]] = []
     best_state: dict[str, torch.Tensor] | None = None
@@ -327,6 +328,8 @@ def run_reference(
         total_seconds=time.perf_counter() - run_started,
         training_seconds=training_seconds,
         evaluation_seconds=evaluation_seconds,
+        model_init_hash=initial_model_hash,
+        num_rounds=rounds,
     )
     return {
         "model_type": chosen_model_type,

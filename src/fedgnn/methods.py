@@ -30,6 +30,17 @@ METHOD_REGISTRY: dict[str, MethodSpec] = {
     "full_features_augmented": MethodSpec("augmented", "full", "oracle", None, False, True),
 }
 
+# Reconstruction-only conditions.  They use the same augmented graph and
+# zero-filled input as the ordinary baseline, then replace remote rows with a
+# specifically defined non-iterative imputer in the simple runner.  Keeping
+# these outside PRIMARY_METHODS prevents them from silently changing the six
+# confirmatory-method panel while still making them runnable downstream.
+ANALYSIS_METHOD_REGISTRY: dict[str, MethodSpec] = {
+    "known_neighbor_mean_augmented": MethodSpec("augmented", "zero", "known_neighbor_mean", None, False, False),
+    "harmonic_exact_augmented": MethodSpec("augmented", "zero", "harmonic_exact", None, False, False),
+    "one_step_adjacency_augmented": MethodSpec("augmented", "zero", "one_step_adjacency", None, False, False),
+}
+
 PRIMARY_METHODS: frozenset[str] = frozenset(METHOD_REGISTRY)
 FEATURE_PROP_METHODS: frozenset[str] = frozenset(
     name for name, spec in METHOD_REGISTRY.items() if spec.is_feature_propagation
@@ -54,6 +65,10 @@ def method_spec(method: str) -> MethodSpec:
     try:
         return METHOD_REGISTRY[method]
     except KeyError:
-        raise UnknownMethodError(
-            f"Unknown FedProp method ID: {method!r}. Known methods: {sorted(METHOD_REGISTRY)}"
-        ) from None
+        try:
+            return ANALYSIS_METHOD_REGISTRY[method]
+        except KeyError:
+            raise UnknownMethodError(
+                f"Unknown FedProp method ID: {method!r}. Known methods: "
+                f"{sorted(METHOD_REGISTRY | ANALYSIS_METHOD_REGISTRY)}"
+            ) from None

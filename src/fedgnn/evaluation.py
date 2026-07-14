@@ -18,6 +18,12 @@ only JSON-safe Python values.
 
 Empty inputs and metrics that cannot be defined return ``None`` rather than
 ``NaN``.  This keeps result dictionaries valid for strict JSON serialization.
+
+``compute_binary_ranking_metrics`` treats label ``1`` as positive when it is
+present; otherwise the larger of the two observed labels is positive.  ROC-AUC
+uses half credit for tied positive/negative scores.  Average precision scores
+distinct score thresholds, so tied scores receive the precision after the
+whole tied group (the standard threshold-based convention).
 """
 
 from __future__ import annotations
@@ -115,11 +121,98 @@ def _balanced_accuracy(true: np.ndarray, pred: np.ndarray, labels: list[Any]) ->
     return float(np.mean(recalls)) if recalls else None
 
 
+def _binary_positive_mask(y_true: np.ndarray) -> np.ndarray | None:
+    """Return a positive-class mask, or ``None`` for empty/one-class labels."""
+    if y_true.size == 0:
+        return None
+    labels = np.unique(y_true)
+    if labels.size != 2:
+        return None
+    # Classification datasets conventionally use 0/1.  The fallback keeps
+    # arbitrary binary labels useful without adding a positive-label argument.
+    positive = 1 if np.any(labels == 1) else labels[-1]
+    return y_true == positive
+
+
+def compute_binary_ranking_metrics(y_true: Any, y_score: Any) -> dict[str, float | None]:
+    """Compute tie-aware ROC-AUC and average precision for binary labels.
+
+    ``y_score`` is a one-dimensional score for the positive class, not a
+    hard-label prediction.  Empty inputs, one-class labels, and labels with no
+    positive/negative examples return ``None`` for both metrics.  Mismatched
+    lengths, non-vector inputs, and non-finite scores raise ``ValueError``.
+    """
+    true = _as_array(y_true, "y_true")
+    score = _as_array(y_score, "y_score")
+    if len(true) != len(score):
+        raise ValueError(
+            f"y_true and y_score must have the same length; got {len(true)} and {len(score)}"
+        )
+    try:
+        finite_scores = np.isfinite(score)
+    except TypeError as exc:
+        raise ValueError("y_score must contain numeric values") from exc
+    if not bool(np.all(finite_scores)):
+        raise ValueError("y_score must contain only finite values")
+
+    positive_mask = _binary_positive_mask(true)
+    if positive_mask is None:
+        return {"roc_auc": None, "average_precision": None}
+    n_positive = int(np.sum(positive_mask))
+    n_negative = int(true.size - n_positive)
+    if n_positive == 0 or n_negative == 0:
+        return {"roc_auc": None, "average_precision": None}
+
+    # Rank-sum AUC with average ranks for ties.  This is equivalent to giving
+    # each positive-vs-negative tie half credit, without an O(P*N) matrix.
+    order_ascending = np.argsort(score, kind="mergesort")
+    sorted_scores = score[order_ascending]
+    ranks = np.empty(score.size, dtype=float)
+    start = 0
+    while start < sorted_scores.size:
+        end = start + 1
+        while end < sorted_scores.size and sorted_scores[end] == sorted_scores[start]:
+            end += 1
+        ranks[order_ascending[start:end]] = (start + 1 + end) / 2.0
+        start = end
+    positive_rank_sum = float(np.sum(ranks[positive_mask]))
+    roc_auc = (
+        positive_rank_sum - n_positive * (n_positive + 1) / 2.0
+    ) / (n_positive * n_negative)
+
+    # Threshold-based AP: sort high scores first, and add precision multiplied
+    # by the recall gained at each distinct score threshold.  Grouping ties is
+    # essential; sorting tied examples arbitrarily would make AP unstable.
+    order_descending = np.argsort(-score, kind="mergesort")
+    sorted_positive = positive_mask[order_descending]
+    sorted_desc_scores = score[order_descending]
+    true_positive_total = 0
+    previous_recall = 0.0
+    average_precision = 0.0
+    start = 0
+    while start < sorted_desc_scores.size:
+        end = start + 1
+        while end < sorted_desc_scores.size and sorted_desc_scores[end] == sorted_desc_scores[start]:
+            end += 1
+        true_positive_total += int(np.sum(sorted_positive[start:end]))
+        precision = true_positive_total / end
+        recall = true_positive_total / n_positive
+        average_precision += (recall - previous_recall) * precision
+        previous_recall = recall
+        start = end
+
+    return {
+        "roc_auc": float(roc_auc),
+        "average_precision": float(average_precision),
+    }
+
+
 def compute_classification_metrics(
     y_true: Any,
     y_pred: Any,
     *,
     labels: Iterable[Any] | None = None,
+    y_score: Any | None = None,
 ) -> dict[str, Any]:
     """Compute JSON-safe metrics for one set of classification predictions.
 
@@ -129,13 +222,16 @@ def compute_classification_metrics(
     """
     true, pred = _validate_pair(y_true, y_pred)
     label_values = _label_values(true, pred, labels)
-    return {
+    metrics = {
         "accuracy": _accuracy(true, pred),
         "macro_f1": _macro_f1(true, pred, label_values),
         "balanced_accuracy": _balanced_accuracy(true, pred, label_values),
         "n_samples": int(true.size),
         "n_classes": int(len(label_values)),
     }
+    if y_score is not None:
+        metrics.update(compute_binary_ranking_metrics(true, y_score))
+    return metrics
 
 
 def _client_items(client_predictions: Any) -> list[tuple[Any, Any, Any]]:
@@ -213,4 +309,8 @@ def summarize_client_predictions(
     }
 
 
-__all__ = ["compute_classification_metrics", "summarize_client_predictions"]
+__all__ = [
+    "compute_binary_ranking_metrics",
+    "compute_classification_metrics",
+    "summarize_client_predictions",
+]
