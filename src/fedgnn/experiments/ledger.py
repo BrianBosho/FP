@@ -60,6 +60,15 @@ def make_condition_key(
     hop: int,
     use_pe: bool,
     seed: Any = None,
+    num_iterations: Any = None,
+    diffusion_t: Any = None,
+    alpha: Any = None,
+    lr: Any = None,
+    epochs: Any = None,
+    aggregation: Any = None,
+    bn_fl_strategy: Any = None,
+    partition_label_policy: Any = None,
+    evaluation_checkpoint: Any = None,
 ) -> str:
     """Stable string key that uniquely identifies one sweep condition."""
     parts = [
@@ -69,6 +78,24 @@ def make_condition_key(
     ]
     if seed is not None:
         parts.append(f"s{seed}")
+    if num_iterations is not None:
+        parts.append(f"it{num_iterations}")
+    if diffusion_t is not None:
+        parts.append(f"t{diffusion_t}")
+    if alpha is not None:
+        parts.append(f"a{alpha}")
+    if lr is not None:
+        parts.append(f"lr{lr}")
+    if epochs is not None:
+        parts.append(f"ep{epochs}")
+    if aggregation is not None:
+        parts.append(f"agg{aggregation}")
+    if bn_fl_strategy is not None:
+        parts.append(f"bn{bn_fl_strategy}")
+    if partition_label_policy is not None:
+        parts.append(f"plp{partition_label_policy}")
+    if evaluation_checkpoint is not None:
+        parts.append(f"ecp{evaluation_checkpoint}")
     return "_".join(str(p) for p in parts)
 
 

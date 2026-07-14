@@ -52,10 +52,10 @@ log_global_test_per_round: false
 debug: false  # Set to true to enable verbose debug output
 
 # Wandb configuration
-use_wandb: true  # Set to true to enable wandb logging
+use_wandb: false  # Set to true to enable wandb logging
 wandb_project: "FGL4"  # Project name for wandb
 wandb_entity: null  # Set to your wandb entity/team name (optional)
-wandb_mode: "online"  # "online", "offline", or "disabled"
+wandb_mode: "offline"  # "online", "offline", or "disabled"
 
 # Technical/Infrastructure settings (rarely change)
 use_minibatch: false

@@ -130,9 +130,9 @@ def create_subgraph(data: Data, node_indices: torch.Tensor, device = "cuda") -> 
         owned_local_ids=torch.arange(len(subgraph_node_indices)),
     )
 
-def create_k_hop_subgraph(data: Data, node_indices: torch.Tensor, num_hops: int, device = "cuda", full_data: bool = False, fulltraining_flag: bool = True) -> tuple[Data, torch.Tensor, torch.Tensor]:
+def create_k_hop_subgraph(data: Data, node_indices: torch.Tensor, num_hops: int, device = "cuda", full_data: bool = False, fulltraining_flag: bool = True, imputation_method: str = "zero") -> tuple[Data, torch.Tensor, torch.Tensor]:
     """
-    Creates a k-hop subgraph with zeroed features for non-original nodes.
+    Creates a k-hop subgraph with zeroed or mean-filled features for non-original nodes.
     """
     DEVICE = device
     # Move everything to CPU for processing
@@ -159,7 +159,7 @@ def create_k_hop_subgraph(data: Data, node_indices: torch.Tensor, num_hops: int,
     )
 
     # Reset features and masks based on original nodes
-    subgraph = reset_subgraph_features2(subgraph, mapping, full_data, fulltraining_flag)
+    subgraph = reset_subgraph_features2(subgraph, mapping, full_data, fulltraining_flag, imputation_method)
     subgraph = _attach_client_index_bookkeeping(
         subgraph,
         owned_global_ids=node_indices_cpu,
@@ -415,19 +415,78 @@ def partition_data(data: Data, num_clients: int, beta: float, device, hop: int =
         elif experiment_seed is not None:
             partition_seed = int(experiment_seed)
 
-    labels = data.y.cpu().numpy()
-    N = len(labels)
-    K = len(np.unique(labels))
+    partition_label_policy = "all_nodes"
+    if config is not None:
+        partition_label_policy = config.get("partition_label_policy", "all_nodes")
+
     initial_graph_de = compute_dirichlet_energy(data.x, data.edge_index)
 
-    split_data_indexes = label_dirichlet_partition(labels, N, K, num_clients, beta,
-                                                   seed=partition_seed)
+    if partition_label_policy == "train_only":
+        # Partition only train nodes
+        train_indices = torch.where(data.train_mask.cpu())[0].numpy()
+        train_labels = data.y.cpu()[train_indices].numpy()
+        
+        # Dirichlet partitioning on train nodes
+        K_classes = len(np.unique(data.y.cpu().numpy()))
+        train_splits = label_dirichlet_partition(
+            train_labels, len(train_indices), K_classes, num_clients, beta, seed=partition_seed
+        )
+        
+        # Maps train splits back to global indices
+        split_data_indexes = [train_indices[split].tolist() for split in train_splits]
+        
+        # Map val/test nodes to the client of their nearest training node
+        val_test_indices = torch.where(~data.train_mask.cpu())[0].tolist()
+        if val_test_indices:
+            # Simple BFS/assignment to assign val/test nodes to clients based on connection to train nodes
+            node_to_client = {}
+            for client_id, indices in enumerate(split_data_indexes):
+                for idx in indices:
+                    node_to_client[idx] = client_id
+            
+            # BFS queue initialized with training nodes
+            from collections import deque
+            queue = deque(list(node_to_client.keys()))
+            
+            # Convert edge index to adjacency list for fast BFS
+            adj_list = {}
+            edge_index_cpu = data.edge_index.cpu().numpy()
+            for u, v in zip(edge_index_cpu[0], edge_index_cpu[1]):
+                adj_list.setdefault(u, []).append(v)
+            
+            while queue:
+                curr = queue.popleft()
+                curr_client = node_to_client[curr]
+                for nbr in adj_list.get(curr, []):
+                    if nbr not in node_to_client:
+                        node_to_client[nbr] = curr_client
+                        queue.append(nbr)
+                        
+            # Any remaining disconnected nodes assigned uniformly or randomly
+            for node in val_test_indices:
+                if node not in node_to_client:
+                    # Assign to random client (reproducible with NumPy seed)
+                    if partition_seed is not None:
+                        np.random.seed(int(partition_seed) + node)
+                    node_to_client[node] = int(np.random.randint(0, num_clients))
+                    
+            # Reconstruct splits including val/test nodes
+            split_data_indexes = [[] for _ in range(num_clients)]
+            for node, client_id in node_to_client.items():
+                split_data_indexes[client_id].append(node)
+    else:
+        labels = data.y.cpu().numpy()
+        N = len(labels)
+        K = len(np.unique(labels))
+        split_data_indexes = label_dirichlet_partition(labels, N, K, num_clients, beta,
+                                                       seed=partition_seed)
+
     initial_subgraphs = [create_subgraph(data, indices, device) for indices in split_data_indexes]
 
     clients_data = []
     if hop > 0:
         for i in range(num_clients):
-            subgraph, node_map, mapping = create_k_hop_subgraph(data, split_data_indexes[i], hop, device, full_data, fulltraining_flag)
+            subgraph, node_map, mapping = create_k_hop_subgraph(data, split_data_indexes[i], hop, device, full_data, fulltraining_flag, imputation_method=mode)
             clients_data.append(subgraph)
     else:
         clients_data = initial_subgraphs
@@ -772,16 +831,17 @@ def reset_subgraph_features(subset_data: Data, mapping: torch.Tensor) -> Data:
     return reset_data
 
 
-def reset_subgraph_features2(subset_data: Data, mapping: torch.Tensor, full_data: bool = True, fulltraining_flag: bool = True) -> Data:
+def reset_subgraph_features2(subset_data: Data, mapping: torch.Tensor, full_data: bool = True, fulltraining_flag: bool = True, imputation_method: str = "zero") -> Data:
     """
-    Reset features of non-original nodes to zero while maintaining graph structure and masks.
+    Reset features of non-original nodes to zero or mean while maintaining graph structure and masks.
     Only original nodes specified in the mapping will be used for train/val/test splits.
 
     Args:
         subset_data (Data): PyG Data object containing the subgraph
         mapping (torch.Tensor): Tensor containing indices of original nodes in the subgraph
-        full_data (bool, optional): If True, keep all node features. If False, zero out non-original nodes. Default is False.
+        full_data (bool, optional): If True, keep all node features. If False, zero/mean out non-original nodes. Default is False.
         fulltraining_flag (bool, optional): If True, use all masks from k-hop subgraph. If False, restrict to original nodes. Default is False.
+        imputation_method (str, optional): Method for feature imputation ('zero', 'client_mean', etc.)
 
     Returns:
         Data: New PyG Data object with reset features for non-original nodes
@@ -794,13 +854,20 @@ def reset_subgraph_features2(subset_data: Data, mapping: torch.Tensor, full_data
         # Keep all features as they are
         reset_x = subset_data.x.clone()
         reset_y = subset_data.y.clone()
+    elif imputation_method == "client_mean":
+        reset_y = subset_data.y.clone()
+        # Initialize non-original nodes with the mean of original nodes' features
+        reset_x = torch.zeros_like(subset_data.x)
+        if subset_mask.sum() > 0:
+            mean_features = subset_data.x[subset_mask].mean(dim=0)
+            reset_x[:] = mean_features
+        # Preserve original nodes' features
+        reset_x[subset_mask] = subset_data.x[subset_mask]
     else:
         reset_y = subset_data.y.clone()
         # Initialize with zeros and only copy original nodes' data
         reset_x = torch.zeros_like(subset_data.x)
-       # reset_y = torch.zeros_like(subset_data.y)
         reset_x[subset_mask] = subset_data.x[subset_mask]
-        #reset_y[subset_mask] = subset_data.y[subset_mask]
 
     if fulltraining_flag:
         # Use all masks from the expanded subgraph

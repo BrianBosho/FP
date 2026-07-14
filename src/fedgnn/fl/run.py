@@ -382,7 +382,19 @@ def load_data(
         config: Configuration dictionary from YAML file (optional)
     """
 
-    kh_options = ["page_rank", "random_walk", "asymmetric_random_walk", "diffusion", "efficient", "adjacency", "propagation", "zero", "propagation", "full", "chebyshev_diffusion", "chebyshev-diffusion", "chebyshev_diffusion_operator", "chebyshev-diffusion-operator", "appnp", "heat_kernel_exact"]
+    # Map stable method IDs to internal keys
+    method_aliases = {
+        "zero_hop_owned_only": "zero_hop",
+        "zero_fill_augmented": "zero",
+        "client_mean_fill_augmented": "client_mean",
+        "full_features_augmented": "full",
+        "fedprop_adjacency_v1": "adjacency",
+        "fedprop_diffusion_v1": "diffusion",
+    }
+    if data_loading_option in method_aliases:
+        data_loading_option = method_aliases[data_loading_option]
+
+    kh_options = ["page_rank", "random_walk", "asymmetric_random_walk", "diffusion", "efficient", "adjacency", "propagation", "zero", "client_mean", "propagation", "full", "chebyshev_diffusion", "chebyshev-diffusion", "chebyshev_diffusion_operator", "chebyshev-diffusion-operator", "appnp", "heat_kernel_exact"]
     if data_loading_option == "full_dataset":
         t0 = time.time()
         out = load_dataset(dataset_name, device)
@@ -583,6 +595,11 @@ def run_with_server(
         patience_threshold = cfg.get("early_stopping_patience", 10)
         best_eval_loss = float('inf')
 
+        import copy
+        evaluation_checkpoint = cfg.get("evaluation_checkpoint", "best_validation")
+        best_state_dict = copy.deepcopy(server.model.state_dict())
+        best_round = 0
+
         # Per-FL-round convergence history (backward-compatible opt-in).  The
         # metrics recorded here are already computed by Server.train_clients,
         # so `log_per_round: true` is free.  `log_global_test_per_round: true`
@@ -608,6 +625,10 @@ def run_with_server(
                 best_eval_loss = avg_eval_loss
                 improved = True
             patience = 0 if improved else patience + 1
+
+            if improved:
+                best_state_dict = copy.deepcopy(server.model.state_dict())
+                best_round = i
 
             if log_per_round:
                 def _to_float(x):
@@ -675,6 +696,14 @@ def run_with_server(
                 print(f"  [Memory cleanup at round {i + 1}]")
 
         _train_secs = time.time() - _t_train_start
+
+        # Checkpoint selection restoration
+        if evaluation_checkpoint == "best_validation" and best_state_dict is not None:
+            print(f"[Checkpoint] Restoring best validation model weights from round {best_round} (acc={best_eval_acc:.4f}, loss={best_eval_loss:.4f})")
+            server.model.load_state_dict(best_state_dict)
+            server.broadcast_params(best_round, sync=True)
+        else:
+            print(f"[Checkpoint] Using terminal weights from round {len(train_results)-1}")
         if telemetry is not None:
             telemetry.add_phase("train", _train_secs)
             telemetry.note_peaks()
@@ -839,12 +868,34 @@ def run_with_server(
             "global_test_surface": global_test_surface,
             "best_eval_acc": float(best_eval_acc),
             "loader_timing_sink_sec": dict(timing_sink),
+            "evaluation_checkpoint": evaluation_checkpoint,
+            "best_round": int(best_round),
             "partition_stats": {
                 k: v for k, v in _partition_stats.items()
                 if k != 'client_stats'  # keep JSON compact; per-client table is in logs
             },
             "partition_stats_per_client": _partition_stats.get('client_stats', []),
         }
+
+        # Resolve effective propagation modes
+        effective_modes = set()
+        if data_loading_option == "diffusion":
+            from src.fedgnn.data.propagation import resolve_effective_mode
+            for cd in (clients_data if clients_data is not None else []):
+                if hasattr(cd, "num_nodes"):
+                    n_nodes = cd.num_nodes
+                    n_edges = cd.num_edges if hasattr(cd, "num_edges") else cd.edge_index.size(1)
+                elif hasattr(cd, "load"): # ClientShardRef
+                    n_nodes = cd.num_nodes
+                    n_edges = cd.num_edges
+                else:
+                    n_nodes = 0
+                    n_edges = 0
+                effective_modes.add(resolve_effective_mode("diffusion", n_nodes, n_edges, cfg))
+        else:
+            effective_modes.add(data_loading_option)
+        run_extras["effective_propagation_modes"] = list(effective_modes)
+        run_extras["requested_propagation_mode"] = data_loading_option
         if len(server.clients) > 1:
             run_extras["global_test_acc_macro"] = float(global_test_macro)
             run_extras["global_test_client_values"] = global_test_values
@@ -1108,7 +1159,9 @@ def main_experiment(
                                "training_time_s", "partition_time_s",
                                "client_test_acc_micro", "global_test_surface",
                                "global_test_acc_macro", "global_test_client_values",
-                               "best_eval_acc", "loader_timing_sink_sec"):
+                               "best_eval_acc", "loader_timing_sink_sec",
+                               "evaluation_checkpoint", "best_round",
+                               "effective_propagation_modes", "requested_propagation_mode"):
                         if _k in run_extras:
                             rep_record[_k] = run_extras[_k]
                 if run_extras.get("best_eval_acc") is not None:

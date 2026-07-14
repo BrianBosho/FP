@@ -38,7 +38,9 @@ _KNOWN_TOP_LEVEL_KEYS: frozenset[str] = frozenset({
     "results_dir", "save_results", "resume_completed", "use_shard_cache",
     "shard_cache_dir",
     # Evaluation
-    "global_eval_uses_fp", "global_eval_pe_mode",
+    "global_eval_uses_fp", "global_eval_pe_mode", "evaluation_checkpoint",
+    # Partition
+    "partition_label_policy",
     # WandB
     "use_wandb", "wandb_project", "wandb_entity", "wandb_mode",
     # Misc
@@ -87,8 +89,7 @@ def _normalize_training_config(cfg: DictConfig) -> DictConfig:
 def validate_config_keys(cfg: DictConfig, source: str = "") -> list[str]:
     """Warn about top-level keys that look like misspellings or unknown options.
 
-    Returns the list of unknown keys (never raises).  Prints a warning for each
-    so the user can catch typos before a long run silently uses the wrong value.
+    Returns the list of unknown keys, raising a ValueError for strict enforcement.
     """
     unknown: list[str] = []
     for key in cfg:
@@ -96,9 +97,9 @@ def validate_config_keys(cfg: DictConfig, source: str = "") -> list[str]:
             unknown.append(key)
     if unknown:
         loc = f" in {source}" if source else ""
-        print(
-            f"[config] WARNING: unknown top-level key(s){loc}: {unknown}. "
-            "Check for misspellings — unknown keys are silently ignored."
+        raise ValueError(
+            f"[config] ERROR: unknown top-level key(s){loc}: {unknown}. "
+            "Check for misspellings. Unknown keys are rejected for reproducibility."
         )
     return unknown
 

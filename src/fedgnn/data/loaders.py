@@ -111,8 +111,22 @@ def load_and_split_with_khop(name: str, device, num_clients: int = 10, beta: flo
         propagation_mode: Type of propagation to use (page_rank, random_walk, etc.)
         config: Configuration dictionary from YAML file (optional)
     """
-    # Process different imputation methods
+    # Map stable method IDs to internal keys
+    method_aliases = {
+        "zero_fill_augmented": "zero",
+        "client_mean_fill_augmented": "client_mean",
+        "full_features_augmented": "full",
+        "fedprop_adjacency_v1": "adjacency",
+        "fedprop_diffusion_v1": "diffusion",
+    }
+    if imputation_method in method_aliases:
+        imputation_method = method_aliases[imputation_method]
+
     if imputation_method == "zero":
+        use_feature_prop = False
+        full_data = False
+
+    elif imputation_method == "client_mean":
         use_feature_prop = False
         full_data = False
 

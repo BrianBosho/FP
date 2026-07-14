@@ -112,6 +112,8 @@ def build_cache_payload(
         "hop": int(hop),
         "fulltraining_flag": bool(fulltraining_flag),
         "experiment_seed": cfg.get("experiment_seed"),
+        "partition_seed": cfg.get("partition_seed"),
+        "partition_label_policy": cfg.get("partition_label_policy", "all_nodes"),
         "use_pe": cfg.get("use_pe"),
         "num_iterations": cfg.get("num_iterations"),
         "diffusion_t": cfg.get("diffusion_t"),

@@ -102,7 +102,7 @@ def run_one(operator: str, dataset: str, backbone: str, beta: int, seed: int,
 
     clients_num = run_cfg.get("num_clients", 10)
     hop = run_cfg.get("hop", 1)
-    fulltraining_flag = (operator == "full")
+    fulltraining_flag = False
 
     t0 = time.perf_counter()
     try:

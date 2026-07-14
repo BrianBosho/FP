@@ -322,8 +322,18 @@ def save_summary_results(summary_rows, all_results, results_dir, summary_dir, co
     if scalability_csv_path:
         print(f"- Scalability CSV: {scalability_csv_path}")
     print(f"- Detailed results saved to: {results_dir}")
-    
-    return summary_txt_path, summary_json_path
+    print(f"- Summary results saved to: {summary_dir}")
+
+
+def _atomic_write_json(path, obj):
+    from pathlib import Path
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(p.suffix + ".tmp")
+    with open(tmp, 'w') as f:
+        json.dump(obj, f, indent=2, default=str)
+    tmp.replace(p)
+
 
 def run_experiments(args):
     # Start with a minimal default configuration
@@ -504,6 +514,15 @@ def run_experiments(args):
                                                     dataset_name, data_loading_option, model_type,
                                                     beta, clients_num, hop, effective_use_pe,
                                                     seed=cfg.get("experiment_seed"),
+                                                    num_iterations=num_iterations,
+                                                    diffusion_t=diffusion_t,
+                                                    alpha=alpha,
+                                                    lr=cfg.get("lr"),
+                                                    epochs=cfg.get("epochs"),
+                                                    aggregation=cfg.get("aggregation"),
+                                                    bn_fl_strategy=cfg.get("bn_fl_strategy"),
+                                                    partition_label_policy=cfg.get("partition_label_policy"),
+                                                    evaluation_checkpoint=cfg.get("evaluation_checkpoint"),
                                                 )
 
                                                 if resume_completed:
@@ -789,8 +808,10 @@ def run_experiments(args):
 
                                                 # Save results if requested
                                                 if save_results:
-                                                    with open(filepath, 'w') as f:
-                                                        json.dump(result, f, indent=2)
+                                                    from omegaconf import OmegaConf
+                                                    result["requested_config"] = _packet.requested_config if hasattr(_packet, "requested_config") else {}
+                                                    result["resolved_config"] = OmegaConf.to_container(training_cfg, resolve=True) if OmegaConf.is_config(training_cfg) else dict(training_cfg)
+                                                    _atomic_write_json(filepath, result)
 
                                                     txt_filepath = os.path.join(exp_dir, f"results_{experiment_name}_{timestamp}.txt")
                                                     with open(txt_filepath, 'w') as f:
