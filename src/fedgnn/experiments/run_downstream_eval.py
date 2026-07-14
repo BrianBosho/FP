@@ -208,6 +208,8 @@ def build_grid(cfg: dict, args: argparse.Namespace) -> list[tuple]:
 
 
 def main():
+    from src.fedgnn.experiments.legacy_guard import check_legacy_run_allowed
+    check_legacy_run_allowed()
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", required=True)
     parser.add_argument("--operator", default=None)
@@ -255,6 +257,4 @@ def main():
 
 
 if __name__ == "__main__":
-    from src.fedgnn.experiments.legacy_guard import check_legacy_run_allowed
-    check_legacy_run_allowed()
     main()

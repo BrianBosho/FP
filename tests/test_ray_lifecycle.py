@@ -147,6 +147,7 @@ def test_run_experiments_reuses_one_ray_runtime_across_conditions(tmp_path, monk
     monkeypatch.setattr(run_experiments_module, "main_experiment", fake_main_experiment)
     monkeypatch.setattr(run_experiments_module.ray, "shutdown", fake_ray_shutdown)
     monkeypatch.setattr(run_experiments_module.ray, "is_initialized", lambda: ray_state["initialized"])
+    monkeypatch.setenv("FEDPROP_ALLOW_LEGACY_RUN", "1")
 
     summary_rows, all_results = run_experiments_module.run_experiments(args)
 

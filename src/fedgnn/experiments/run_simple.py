@@ -52,6 +52,8 @@ def format_time(seconds):
     return f"{int(hours):02d}:{int(minutes):02d}:{int(seconds):02d}"
 
 def run_simple_experiment(args):
+    from src.fedgnn.experiments.legacy_guard import check_legacy_run_allowed
+    check_legacy_run_allowed()
     # Load configuration from YAML file
     if not args.config:
         print("Error: A configuration file must be specified with --config")
@@ -253,8 +255,6 @@ def create_example_config(output_path="simple_config_example.yaml"):
     print(f"Example configuration file created at: {output_path}")
 
 if __name__ == "__main__":
-    from src.fedgnn.experiments.legacy_guard import check_legacy_run_allowed
-    check_legacy_run_allowed()
     args = parse_arguments()
     
     # Generate example config file if requested

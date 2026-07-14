@@ -59,6 +59,7 @@ def parse_arguments():
     parser.add_argument('--repetitions', type=int, help='Number of repetitions for each experiment')
     parser.add_argument('--ray_port', type=int, help='Ray port for distributed execution')
     parser.add_argument('--use_pe', type=lambda x: x.lower() == 'true', help='Enable positional encoding (true/false)')
+    parser.add_argument('--role', type=str, choices=['confirmatory', 'reproduction', 'benchmark'], help='Experiment role for validation')
     return parser.parse_args()
 
 def load_yaml_config(config_path):
@@ -336,6 +337,9 @@ def _atomic_write_json(path, obj):
 
 
 def run_experiments(args):
+    from src.fedgnn.experiments.legacy_guard import check_legacy_run_allowed
+    check_legacy_run_allowed()
+    
     # Start with a minimal default configuration
     cfg = {
         "num_clients": [10],
@@ -405,9 +409,15 @@ def run_experiments(args):
         cfg["repetitions"] = args.repetitions
     if args.use_pe is not None:
         cfg["use_pe"] = [args.use_pe]
+    if getattr(args, "role", None) is not None:
+        cfg["role"] = args.role
 
-
-
+    valid_roles = ["confirmatory", "reproduction", "benchmark"]
+    role = cfg.get("role", "benchmark")
+    if role not in valid_roles:
+        raise ValueError(f"Invalid role '{role}'. Must be one of {valid_roles}")
+    cfg["role"] = role
+    
     # Handle wandb configuration (only if wandb is enabled and running)
     use_wandb = cfg.get("use_wandb", True)  # Default to True for backward compatibility
     if use_wandb and wandb.run is not None:
@@ -428,6 +438,12 @@ def run_experiments(args):
     beta_values = as_list(cfg["beta"])
     datasets = as_list(cfg["datasets"])
     data_loading_options = as_list(cfg["data_loading"])
+    
+    if role == "confirmatory":
+        required_methods = {"zero_hop", "zero_fill", "client_mean", "adjacency", "diffusion", "full"}
+        if not required_methods.issubset(set(data_loading_options)):
+            raise ValueError(f"Confirmatory role requires all 6 primary methods: {required_methods}. Found: {data_loading_options}")
+            
     model_types = as_list(cfg["models"])
     num_iterations_values = as_list(cfg.get("num_iterations", [80]))
     diffusion_t_values = as_list(cfg.get("diffusion_t", [1.0]))
@@ -523,6 +539,10 @@ def run_experiments(args):
                                                     bn_fl_strategy=cfg.get("bn_fl_strategy"),
                                                     partition_label_policy=cfg.get("partition_label_policy"),
                                                     evaluation_checkpoint=cfg.get("evaluation_checkpoint"),
+                                                    rounds=cfg.get("num_rounds"),
+                                                    optimizer=cfg.get("optimizer"),
+                                                    decay=cfg.get("decay"),
+                                                    model_architecture=cfg.get("model_architecture"),
                                                 )
 
                                                 if resume_completed:
@@ -783,20 +803,6 @@ def run_experiments(args):
                                                     alpha,
                                                 ))
 
-                                                _result_status = (
-                                                    STATUS_PARTIAL
-                                                    if (result.get("summary") or {}).get("status") == "partial_failed"
-                                                    else STATUS_SUCCESS
-                                                )
-                                                try:
-                                                    _ledger.update_status(
-                                                        _packet.run_id, _result_status,
-                                                        end_time=end_time,
-                                                        result_path=filepath if save_results else "",
-                                                    )
-                                                except Exception:
-                                                    pass
-
                                                 # Enrich summary with confidence intervals
                                                 try:
                                                     if result.get("summary"):
@@ -812,6 +818,21 @@ def run_experiments(args):
                                                     result["requested_config"] = _packet.requested_config if hasattr(_packet, "requested_config") else {}
                                                     result["resolved_config"] = OmegaConf.to_container(training_cfg, resolve=True) if OmegaConf.is_config(training_cfg) else dict(training_cfg)
                                                     _atomic_write_json(filepath, result)
+
+                                                _result_status = (
+                                                    STATUS_PARTIAL
+                                                    if (result.get("summary") or {}).get("status") == "partial_failed"
+                                                    else STATUS_SUCCESS
+                                                )
+                                                try:
+                                                    _ledger.update_status(
+                                                        _packet.run_id, _result_status,
+                                                        end_time=end_time,
+                                                        result_path=filepath if save_results else "",
+                                                    )
+                                                except Exception:
+                                                    pass
+
 
                                                     txt_filepath = os.path.join(exp_dir, f"results_{experiment_name}_{timestamp}.txt")
                                                     with open(txt_filepath, 'w') as f:
@@ -934,8 +955,6 @@ def create_example_config(output_path="experiment_config_example.yaml"):
     print(f"Example configuration file created at: {output_path}")
 
 if __name__ == "__main__":
-    from src.fedgnn.experiments.legacy_guard import check_legacy_run_allowed
-    check_legacy_run_allowed()
     args = parse_arguments()
     
     # Generate example config file if requested

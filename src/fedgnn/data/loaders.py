@@ -125,14 +125,17 @@ def load_and_split_with_khop(name: str, device, num_clients: int = 10, beta: flo
     if imputation_method == "zero":
         use_feature_prop = False
         full_data = False
+        propagation_mode = "zero"
 
     elif imputation_method == "client_mean":
         use_feature_prop = False
         full_data = False
+        propagation_mode = "client_mean"
 
     elif imputation_method == "full":
         use_feature_prop = False
         full_data = True
+        propagation_mode = "full"
     elif imputation_method == "page_rank":
         use_feature_prop = True
         full_data = False

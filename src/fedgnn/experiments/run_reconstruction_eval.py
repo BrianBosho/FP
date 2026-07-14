@@ -576,6 +576,8 @@ def _run_and_save(ledger: RunLedger, condition_key: str, out_path: Path,
 
 
 def main():
+    from src.fedgnn.experiments.legacy_guard import check_legacy_run_allowed
+    check_legacy_run_allowed()
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", required=True)
     parser.add_argument("--dataset", default=None)
@@ -641,6 +643,4 @@ def main():
 
 
 if __name__ == "__main__":
-    from src.fedgnn.experiments.legacy_guard import check_legacy_run_allowed
-    check_legacy_run_allowed()
     main()

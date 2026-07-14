@@ -463,12 +463,15 @@ def partition_data(data: Data, num_clients: int, beta: float, device, hop: int =
                         queue.append(nbr)
                         
             # Any remaining disconnected nodes assigned uniformly or randomly
+            disconnected_count = 0
+            local_rng = np.random.RandomState(partition_seed if partition_seed is not None else 123)
             for node in val_test_indices:
                 if node not in node_to_client:
-                    # Assign to random client (reproducible with NumPy seed)
-                    if partition_seed is not None:
-                        np.random.seed(int(partition_seed) + node)
-                    node_to_client[node] = int(np.random.randint(0, num_clients))
+                    disconnected_count += 1
+                    node_to_client[node] = int(local_rng.randint(0, num_clients))
+            
+            if disconnected_count > 0:
+                print(f"WARNING: {disconnected_count} val/test nodes were disconnected from all training nodes and assigned randomly to clients.")
                     
             # Reconstruct splits including val/test nodes
             split_data_indexes = [[] for _ in range(num_clients)]

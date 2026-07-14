@@ -69,34 +69,41 @@ def make_condition_key(
     bn_fl_strategy: Any = None,
     partition_label_policy: Any = None,
     evaluation_checkpoint: Any = None,
+    rounds: Any = None,
+    optimizer: Any = None,
+    decay: Any = None,
+    model_architecture: Any = None,
 ) -> str:
-    """Stable string key that uniquely identifies one sweep condition."""
-    parts = [
-        dataset, data_loading, model,
-        f"b{beta}", f"c{clients}", f"h{hop}",
-        "pe" if use_pe else "nope",
-    ]
-    if seed is not None:
-        parts.append(f"s{seed}")
-    if num_iterations is not None:
-        parts.append(f"it{num_iterations}")
-    if diffusion_t is not None:
-        parts.append(f"t{diffusion_t}")
-    if alpha is not None:
-        parts.append(f"a{alpha}")
-    if lr is not None:
-        parts.append(f"lr{lr}")
-    if epochs is not None:
-        parts.append(f"ep{epochs}")
-    if aggregation is not None:
-        parts.append(f"agg{aggregation}")
-    if bn_fl_strategy is not None:
-        parts.append(f"bn{bn_fl_strategy}")
-    if partition_label_policy is not None:
-        parts.append(f"plp{partition_label_policy}")
-    if evaluation_checkpoint is not None:
-        parts.append(f"ecp{evaluation_checkpoint}")
-    return "_".join(str(p) for p in parts)
+    """Stable hash key that uniquely identifies one sweep condition."""
+    import hashlib
+    
+    canonical_inputs = {
+        "dataset": dataset,
+        "data_loading": data_loading,
+        "model": model,
+        "beta": beta,
+        "clients": clients,
+        "hop": hop,
+        "use_pe": use_pe,
+        "seed": seed,
+        "num_iterations": num_iterations,
+        "diffusion_t": diffusion_t,
+        "alpha": alpha,
+        "lr": lr,
+        "epochs": epochs,
+        "aggregation": aggregation,
+        "bn_fl_strategy": bn_fl_strategy,
+        "partition_label_policy": partition_label_policy,
+        "evaluation_checkpoint": evaluation_checkpoint,
+        "rounds": rounds,
+        "optimizer": optimizer,
+        "decay": decay,
+        "model_architecture": model_architecture,
+    }
+    
+    filtered_inputs = {k: v for k, v in canonical_inputs.items() if v is not None}
+    canonical_json = json.dumps(filtered_inputs, sort_keys=True, default=str)
+    return hashlib.sha256(canonical_json.encode('utf-8')).hexdigest()[:16]
 
 
 class RunPacket:

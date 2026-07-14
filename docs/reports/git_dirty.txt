@@ -1,0 +1,11 @@
+ M src/fedgnn/data/loaders.py
+ M src/fedgnn/data/partitioning.py
+ M src/fedgnn/experiments/ledger.py
+ M src/fedgnn/experiments/run_downstream_eval.py
+ M src/fedgnn/experiments/run_experiments.py
+ M src/fedgnn/experiments/run_intrinsic_eval.py
+ M src/fedgnn/experiments/run_reconstruction_eval.py
+ M src/fedgnn/experiments/run_simple.py
+?? docs/reports/git_commit.txt
+?? docs/reports/git_dirty.txt
+?? docs/reports/test_transcript.txt
