@@ -1,0 +1,19 @@
+# Reconstruction smoke test: one fast condition to exercise the whole pipeline
+# and check the sanity gates (Full=100%, Zero=0%, identities, shared hashes).
+# Not part of any reported table.
+
+datasets: ["Cora"]
+methods: ["diffusion"]
+beta_part: [10000]
+seeds: [0]
+
+num_clients: 10
+hop: 1
+num_iterations: 50
+alpha: 0.5
+diffusion_t: 0.1                # tau=0.1, the locked FedProp heat-kernel time
+feature_prop_tolerance: 1.0e-4
+feature_prop_device: cpu
+
+results_dir: experiments/results/reconstruction_v2
+partition_dir: experiments/results/reconstruction_v2/partitions

@@ -1,0 +1,20 @@
+# Stage B primary reconstruction matrix — OGBN-Arxiv (plan §11).
+#   1 dataset x beta_part{10000,1} x seeds{0..4} x methods{diffusion,adjacency}
+#   = 20 propagation runs. Extend to 10 seeds if conclusions change across the
+#   first five (plan §9). Predictions are never retained; sparse ops only.
+
+datasets: ["ogbn-arxiv"]
+methods: ["diffusion", "adjacency"]
+beta_part: [10000, 1]
+seeds: [0, 1, 2, 3, 4]
+
+num_clients: 10
+hop: 1
+num_iterations: 50
+alpha: 0.5
+diffusion_t: 0.1
+feature_prop_tolerance: 1.0e-4
+feature_prop_device: cuda
+
+results_dir: experiments/results/reconstruction_v2
+partition_dir: experiments/results/reconstruction_v2/partitions

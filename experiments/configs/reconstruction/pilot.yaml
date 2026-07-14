@@ -1,0 +1,20 @@
+# Stage A correctness pilot (plan §11): FedProp-Diffusion + cheap evaluator
+# baselines on all four datasets, both primary partition levels, 3 seeds.
+#   4 datasets x beta_part{10000,1} x seeds{0,1,2} x methods{diffusion} = 24 runs.
+# Inspect every checkpoint and sanity gate before launching the Stage B matrix.
+
+datasets: ["Cora", "Citeseer", "Pubmed", "ogbn-arxiv"]
+methods: ["diffusion"]
+beta_part: [10000, 1]
+seeds: [0, 1, 2]
+
+num_clients: 10
+hop: 1
+num_iterations: 50
+alpha: 0.5
+diffusion_t: 0.1
+feature_prop_tolerance: 1.0e-4
+feature_prop_device: cuda        # falls back to CPU automatically if unavailable
+
+results_dir: experiments/results/reconstruction_v2
+partition_dir: experiments/results/reconstruction_v2/partitions
