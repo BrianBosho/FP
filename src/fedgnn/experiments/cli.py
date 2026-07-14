@@ -12,8 +12,6 @@ import sys
 from typing import Any
 
 from src.fedgnn.experiments.run_store import RunStore
-from src.fedgnn.experiments.runner import describe_condition, run_atomic_condition
-from src.fedgnn.experiments.study import expand_study, iter_condition_rows
 
 
 def _store(home: str | None) -> RunStore:
@@ -52,11 +50,21 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     return 0 if all(required) else 1
 
 
-def _condition_plan(config: str) -> tuple[list[Any], list[dict[str, Any]]]:
+def _condition_plan(
+    config: str, store: RunStore
+) -> tuple[list[Any], list[dict[str, Any]]]:
+    from src.fedgnn.experiments.materialization import materialize_condition
+    from src.fedgnn.experiments.runner import describe_condition
+    from src.fedgnn.experiments.study import expand_study, iter_condition_rows
+
     conditions = expand_study(config)
     rows: list[dict[str, Any]] = []
+    materialization_cache: dict[tuple[Any, ...], Any] = {}
     for condition, compact in zip(conditions, iter_condition_rows(conditions)):
-        identity = describe_condition(condition)
+        materialized = materialize_condition(
+            condition, store.inputs_root, cache=materialization_cache
+        )
+        identity = describe_condition(condition, materialized)
         rows.append(
             {
                 **compact,
@@ -68,7 +76,7 @@ def _condition_plan(config: str) -> tuple[list[Any], list[dict[str, Any]]]:
 
 
 def _cmd_plan(args: argparse.Namespace) -> int:
-    _, rows = _condition_plan(args.config)
+    _, rows = _condition_plan(args.config, _store(args.home))
     if args.json:
         print(json.dumps(rows, indent=2, sort_keys=True))
         return 0
@@ -82,6 +90,9 @@ def _cmd_plan(args: argparse.Namespace) -> int:
 
 
 def _cmd_run_one(args: argparse.Namespace) -> int:
+    from src.fedgnn.experiments.runner import run_atomic_condition
+    from src.fedgnn.experiments.study import expand_study
+
     conditions = expand_study(args.config)
     if args.index < 0 or args.index >= len(conditions):
         raise ValueError(f"condition index out of range: {args.index}")
@@ -92,8 +103,8 @@ def _cmd_run_one(args: argparse.Namespace) -> int:
 
 
 def _cmd_run(args: argparse.Namespace) -> int:
-    conditions, rows = _condition_plan(args.config)
     store = _store(args.home)
+    conditions, rows = _condition_plan(args.config, store)
     failures = 0
     for zero_index, (condition, row) in enumerate(zip(conditions, rows)):
         existing = store.find_run(condition.study_id, row["run_id"], verify=True)
@@ -197,6 +208,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     plan = subparsers.add_parser("plan", help="validate and expand a study without training")
     plan.add_argument("config")
+    plan.add_argument("--home")
     plan.add_argument("--json", action="store_true")
     plan.set_defaults(func=_cmd_plan)
 

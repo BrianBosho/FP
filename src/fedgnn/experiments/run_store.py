@@ -69,6 +69,8 @@ INDEX_FIELDS: tuple[str, ...] = (
     "split_hash",
     "partition_hash",
     "graph_hash",
+    "model_init_hash",
+    "effective_method_hash",
     "checkpoint_policy",
     "selected_round",
     "primary_metric_name",
@@ -276,11 +278,13 @@ class RunStore:
         self.attempts_root = self.home / "attempts"
         self.index_root = self.home / "index"
         self.locks_root = self.home / "locks"
+        self.inputs_root = self.home / "inputs"
         for directory in (
             self.runs_root,
             self.attempts_root,
             self.index_root,
             self.locks_root,
+            self.inputs_root,
         ):
             directory.mkdir(parents=True, exist_ok=True)
 

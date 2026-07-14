@@ -18,13 +18,24 @@ from src.fedgnn.experiments.identity import (
     make_condition_id,
     make_run_id,
 )
+from src.fedgnn.experiments.materialization import (
+    MaterializedInputs,
+    materialize_condition,
+)
 from src.fedgnn.experiments.run_store import RunExistsError, RunStore
 from src.fedgnn.experiments.study import AtomicCondition
 from src.fedgnn.utils.provenance import build_provenance
 
 
 PAPER_ROLES = {"confirmatory", "reproduction", "benchmark"}
-_REQUIRED_PAPER_HASHES = ("dataset_fingerprint", "split_hash", "partition_hash", "model_init_hash")
+_REQUIRED_PAPER_HASHES = (
+    "dataset_fingerprint",
+    "split_hash",
+    "partition_hash",
+    "graph_hash",
+    "model_init_hash",
+    "effective_method_hash",
+)
 
 
 @dataclass(frozen=True)
@@ -138,7 +149,10 @@ def _dirty_patch_hash() -> str | None:
         return "unavailable"
 
 
-def describe_condition(condition: AtomicCondition) -> ConditionIdentity:
+def describe_condition(
+    condition: AtomicCondition,
+    materialized_inputs: MaterializedInputs | None = None,
+) -> ConditionIdentity:
     """Compute stable pre-execution identities for one atomic condition."""
 
     dirty_patch_hash = _dirty_patch_hash()
@@ -157,7 +171,7 @@ def describe_condition(condition: AtomicCondition) -> ConditionIdentity:
     config_hash = canonical_hash(condition.resolved)
     environment_hash = canonical_hash(stable_environment)
     condition_id = make_condition_id(condition.study_id, condition.resolved)
-    execution_identity = {
+    execution_identity: dict[str, Any] = {
         "code": {
             "git_commit": stable_environment["git_commit"],
             "git_dirty": stable_environment["git_dirty"],
@@ -165,9 +179,14 @@ def describe_condition(condition: AtomicCondition) -> ConditionIdentity:
         },
         "environment_hash": environment_hash,
         "requested_method": condition.requested["method"],
-        # Dataset/partition hashes are validated after execution for paper roles.
-        "identity_materialization": "pre_execution_v1",
+        "identity_materialization": (
+            "scientific_inputs_v1" if materialized_inputs is not None else "provisional_v1"
+        ),
     }
+    if materialized_inputs is not None:
+        execution_identity["scientific_hashes"] = dict(
+            materialized_inputs.scientific_hashes
+        )
     run_id = make_run_id(condition.study_id, condition_id, execution_identity)
     return ConditionIdentity(
         condition_id=condition_id,
@@ -184,7 +203,11 @@ def _result_hashes(result: dict[str, Any]) -> dict[str, Any]:
     return dict(hashes) if isinstance(hashes, dict) else {}
 
 
-def _validate_result(condition: AtomicCondition, result: dict[str, Any]) -> dict[str, Any]:
+def _validate_result(
+    condition: AtomicCondition,
+    result: dict[str, Any],
+    expected_hashes: dict[str, str],
+) -> dict[str, Any]:
     summary = result.get("summary")
     if not isinstance(summary, dict):
         raise RuntimeError("training returned no summary object")
@@ -195,6 +218,15 @@ def _validate_result(condition: AtomicCondition, result: dict[str, Any]) -> dict
 
     hashes = _result_hashes(result)
     missing_hashes = [name for name in _REQUIRED_PAPER_HASHES if not hashes.get(name)]
+    mismatched_hashes = {
+        name: {"expected": expected_hashes.get(name), "observed": hashes.get(name)}
+        for name in sorted(set(expected_hashes) | set(hashes))
+        if expected_hashes.get(name) != hashes.get(name)
+    }
+    if mismatched_hashes:
+        raise RuntimeError(
+            f"execution scientific hashes differ from materialized inputs: {mismatched_hashes}"
+        )
     if condition.role in PAPER_ROLES and missing_hashes:
         raise RuntimeError(
             f"{condition.role} run lacks required scientific hashes: {missing_hashes}. "
@@ -206,6 +238,7 @@ def _validate_result(condition: AtomicCondition, result: dict[str, Any]) -> dict
             "complete_repetition": True,
             "explicit_seed_bundle": bool(condition.seed_bundle),
             "paper_hashes_complete": not missing_hashes,
+            "scientific_hashes_match": not mismatched_hashes,
         },
         "missing_paper_hashes": missing_hashes,
     }
@@ -219,16 +252,13 @@ def run_atomic_condition(
 ) -> tuple[str, Path]:
     """Run one condition and promote it only after validation succeeds."""
 
-    identity = describe_condition(condition)
-    if condition.role in PAPER_ROLES and identity.environment.get("git_dirty"):
+    provisional_identity = describe_condition(condition)
+    if condition.role in PAPER_ROLES and provisional_identity.environment.get("git_dirty"):
         raise RuntimeError(
             f"{condition.role} runs require a clean Git tree; commit or stash changes first"
         )
-    if condition.role in PAPER_ROLES:
-        raise RuntimeError(
-            f"{condition.role} execution is blocked until dataset, split, partition, "
-            "graph, and model-init hashes are materialized before training"
-        )
+    materialized_inputs = materialize_condition(condition, store.inputs_root)
+    identity = describe_condition(condition, materialized_inputs)
     existing = store.find_run(condition.study_id, identity.run_id, verify=True)
     if existing is not None:
         return "skipped", existing
@@ -249,6 +279,7 @@ def run_atomic_condition(
         raise
     artifacts_dir = attempt.path / "artifacts"
     artifacts_dir.mkdir(parents=True, exist_ok=True)
+    attempt.write_json("scientific_inputs.json", materialized_inputs.execution_payload())
     journal = MetricsJournal(attempt.path / "metrics.jsonl", identity.run_id, attempt.attempt_id)
     started = time.time()
     previous_environment = {
@@ -279,13 +310,16 @@ def run_atomic_condition(
                 fulltraining_flag=bool(condition.resolved.get("fulltraining_flag", False)),
                 manage_ray_lifecycle=True,
                 durability_bundle=journal,
+                materialized_inputs=materialized_inputs,
             )
             if output:
                 stdout_file.write("\n" + output + "\n")
                 stdout_file.flush()
                 os.fsync(stdout_file.fileno())
 
-        validation = _validate_result(condition, result)
+        validation = _validate_result(
+            condition, result, materialized_inputs.scientific_hashes
+        )
         duration = time.time() - started
         summary = {
             "schema_version": 1,
@@ -321,6 +355,7 @@ def run_atomic_condition(
             "git_commit": identity.environment.get("git_commit"),
             "environment_hash": identity.environment_hash,
             "config_hash": identity.config_hash,
+            **materialized_inputs.scientific_hashes,
             "checkpoint_policy": condition.resolved.get("evaluation_checkpoint"),
             "selected_round": first_round.get("best_round"),
             "primary_metric_name": "average_global_result",

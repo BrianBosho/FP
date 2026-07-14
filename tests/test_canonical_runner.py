@@ -52,8 +52,7 @@ def _successful_experiment(calls):
         durability_bundle.event({"kind": "started"})
         durability_bundle.round({"round": 1, "validation_accuracy": 0.5})
         durability_bundle.repetition({"rep": 1, "global_result": 0.6})
-        return (
-            {
+        result = {
                 "summary": {
                     "status": "success",
                     "successful_reps": [1],
@@ -61,9 +60,11 @@ def _successful_experiment(calls):
                     "average_global_result": 0.6,
                 },
                 "rounds": [{"best_round": 1}],
-            },
-            "fake training complete",
-        )
+            }
+        materialized = kwargs.get("materialized_inputs")
+        if materialized is not None:
+            result["scientific_hashes"] = dict(materialized.scientific_hashes)
+        return result, "fake training complete"
 
     return fake
 
@@ -89,7 +90,7 @@ def test_atomic_runner_promotes_success_and_resumes(tmp_path):
     assert os.environ.get("FEDPROP_CANONICAL_RUN") == previous
 
 
-def test_paper_run_without_materialized_hashes_is_rejected_before_training(tmp_path, monkeypatch):
+def test_paper_run_materializes_hashes_before_training(tmp_path, monkeypatch):
     monkeypatch.setattr(
         runner_module,
         "build_provenance",
@@ -108,15 +109,15 @@ def test_paper_run_without_materialized_hashes_is_rejected_before_training(tmp_p
     monkeypatch.setattr(runner_module, "_dirty_patch_hash", lambda: None)
     store = RunStore(tmp_path / "fedprop-home")
     calls = []
-    with pytest.raises(RuntimeError, match="blocked until.*hashes"):
-        run_atomic_condition(
-            _condition(role="confirmatory"),
-            store,
-            experiment_fn=_successful_experiment(calls),
-        )
-    assert not list(store.runs_root.glob("*/*"))
-    assert not list(store.attempts_root.glob("*/*/*"))
-    assert not calls
+    status, path = run_atomic_condition(
+        _condition(role="confirmatory"),
+        store,
+        experiment_fn=_successful_experiment(calls),
+    )
+    assert status == "succeeded"
+    assert store.verify_run("test_smoke", path.name).valid
+    assert len(calls) == 1
+    assert (path / "scientific_inputs.json").exists()
 
 
 def test_dirty_patch_hash_changes_run_identity(monkeypatch):
