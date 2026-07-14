@@ -24,12 +24,13 @@ from src.fedgnn.data.partitioning import (
 )
 from src.fedgnn.experiments.identity import canonical_hash, canonical_json
 from src.fedgnn.experiments.study import AtomicCondition
+from src.fedgnn.methods import FEATURE_PROP_METHODS, method_spec
 
 
 MATERIALIZATION_SCHEMA_VERSION = 1
 PARTITION_ALGORITHM = "label_dirichlet_bfs_v1"
 GRAPH_CONSTRUCTION_SCHEMA = "training_topology_contract_v1"
-_FEATURE_PROP_METHODS = {"fedprop_adjacency_v1", "fedprop_diffusion_v1"}
+_FEATURE_PROP_METHODS = FEATURE_PROP_METHODS  # re-exported from src.fedgnn.methods
 
 
 @dataclass(frozen=True)
@@ -151,7 +152,7 @@ def graph_hash(
     method: str,
     hop: int,
 ) -> str:
-    family = "owned_only" if method == "zero_hop_owned_only" else "augmented"
+    family = method_spec(method).graph_family
     effective_hop = 0 if family == "owned_only" else int(hop)
     return canonical_hash({
         "schema": GRAPH_CONSTRUCTION_SCHEMA,
@@ -167,11 +168,11 @@ def effective_method_hash(method: str, config: dict[str, Any]) -> str:
         "num_iterations", "feature_prop_tolerance", "feature_prop_init_strategy",
         "diffusion_t", "alpha",
     )
+    spec = method_spec(method)
     return canonical_hash({
-        "schema": "effective_method_v1",
-        "requested_method": method,
-        "graph_family": "owned_only" if method == "zero_hop_owned_only" else "augmented",
-        "use_pe": method in _FEATURE_PROP_METHODS and bool(config.get("use_pe", True)),
+        "schema": "effective_method_v1", "requested_method": method,
+        "graph_family": spec.graph_family,
+        "use_pe": spec.is_feature_propagation and bool(config.get("use_pe", True)),
         "propagation": {key: config[key] for key in propagation_keys if key in config},
     })
 
@@ -242,7 +243,7 @@ def _persist_input(path: Path, payload: dict[str, Any]) -> None:
 
 def _effective_input_dim(data: Any, condition: AtomicCondition) -> int:
     dimension = int(data.x.size(1))
-    if condition.requested["method"] in _FEATURE_PROP_METHODS and bool(
+    if method_spec(condition.requested["method"]).is_feature_propagation and bool(
         condition.resolved.get("use_pe", True)
     ):
         dimension += int(condition.resolved.get("pe_r", 64))
@@ -256,6 +257,7 @@ def materialize_condition(
     cache: dict[tuple[Any, ...], tuple[Any, Any, dict[str, list[int]], list[list[int]]]] | None = None,
 ) -> MaterializedInputs:
     """Materialize exact inputs before a final run ID or training is created."""
+    method_spec(condition.requested["method"])  # fail loudly before any data loading
     config = dict(condition.resolved)
     dataset_name = str(config["dataset_name"])
     num_clients = int(config["clients_num"])

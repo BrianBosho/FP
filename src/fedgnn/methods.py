@@ -1,0 +1,59 @@
+"""Single source of truth for FedProp's six canonical method identities.
+
+Replaces five call sites (study.py's allowlist, two duplicated alias dicts
+in fl/run.py and data/loaders.py, materialization.py's feature-prop set, and
+its hardcoded graph_hash family split) that used to be edited by hand in
+lockstep, three of which failed silently if missed.
+"""
+
+from __future__ import annotations
+
+from collections import namedtuple
+
+# graph_family: owned_only (hop forced to 0, no remote nodes) | augmented.
+# loader_key: dispatch key used by data/loaders.py & fl/run.py (also
+# propagate_features()'s `mode`). remote_imputation: none|zero|client_mean|
+# propagated|oracle. is_oracle: TRUE remote features exposed (labels still
+# masked; see tests/test_scientific_invariants_frozen.py Section D).
+MethodSpec = namedtuple(
+    "MethodSpec",
+    "graph_family loader_key remote_imputation propagation_operator "
+    "is_feature_propagation is_oracle",
+)
+
+METHOD_REGISTRY: dict[str, MethodSpec] = {
+    "zero_hop_owned_only": MethodSpec("owned_only", "zero_hop", "none", None, False, False),
+    "zero_fill_augmented": MethodSpec("augmented", "zero", "zero", None, False, False),
+    "client_mean_fill_augmented": MethodSpec("augmented", "client_mean", "client_mean", None, False, False),
+    "fedprop_adjacency_v1": MethodSpec("augmented", "adjacency", "propagated", "adjacency", True, False),
+    "fedprop_diffusion_v1": MethodSpec("augmented", "diffusion", "propagated", "diffusion", True, False),
+    "full_features_augmented": MethodSpec("augmented", "full", "oracle", None, False, True),
+}
+
+PRIMARY_METHODS: frozenset[str] = frozenset(METHOD_REGISTRY)
+FEATURE_PROP_METHODS: frozenset[str] = frozenset(
+    name for name, spec in METHOD_REGISTRY.items() if spec.is_feature_propagation
+)
+# Internal propagation-operator keys usable directly, bypassing the six
+# canonical methods, for legacy sweeps in loaders.py/run.py; not canonical.
+LEGACY_PROPAGATION_MODES: frozenset[str] = frozenset({
+    "page_rank", "random_walk", "asymmetric_random_walk", "efficient",
+    "propagation", "chebyshev_diffusion", "chebyshev-diffusion",
+    "chebyshev_diffusion_operator", "chebyshev-diffusion-operator",
+    "appnp", "heat_kernel_exact",
+})
+
+
+class UnknownMethodError(ValueError):
+    """A method ID is not one of the six canonical FedProp methods."""
+
+
+def method_spec(method: str) -> MethodSpec:
+    """Look up a method's identity; call before any loading/training so an
+    unknown method fails loudly instead of falling through silently."""
+    try:
+        return METHOD_REGISTRY[method]
+    except KeyError:
+        raise UnknownMethodError(
+            f"Unknown FedProp method ID: {method!r}. Known methods: {sorted(METHOD_REGISTRY)}"
+        ) from None

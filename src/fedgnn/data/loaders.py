@@ -11,6 +11,7 @@ from src.fedgnn.data.shard_cache import (
 )
 from typing import Tuple, List, Optional
 from src.fedgnn.data.positional_encoding import generate_rfp_encoding
+from src.fedgnn.methods import LEGACY_PROPAGATION_MODES, PRIMARY_METHODS, method_spec
 import time
 import torch
 import torch.nn.functional as F
@@ -134,80 +135,26 @@ def load_and_split_with_khop(name: str, device, num_clients: int = 10, beta: flo
         propagation_mode: Type of propagation to use (page_rank, random_walk, etc.)
         config: Configuration dictionary from YAML file (optional)
     """
-    # Map stable method IDs to internal keys
-    method_aliases = {
-        "zero_fill_augmented": "zero",
-        "client_mean_fill_augmented": "client_mean",
-        "full_features_augmented": "full",
-        "fedprop_adjacency_v1": "adjacency",
-        "fedprop_diffusion_v1": "diffusion",
-    }
-    if imputation_method in method_aliases:
-        imputation_method = method_aliases[imputation_method]
+    # Canonical method IDs -> internal keys, via src.fedgnn.methods. Legacy
+    # propagation-family keys beyond the six canonical methods stay reachable
+    # directly for non-canonical sweeps.
+    if imputation_method in PRIMARY_METHODS:
+        imputation_method = method_spec(imputation_method).loader_key
+    if imputation_method == "difussion":  # historical typo alias
+        imputation_method = "diffusion"
+    propagation_keys = LEGACY_PROPAGATION_MODES | {"adjacency", "diffusion"}
 
     if imputation_method == "zero":
-        use_feature_prop = False
-        full_data = False
-        propagation_mode = "zero"
-
+        use_feature_prop, full_data, propagation_mode = False, False, "zero"
     elif imputation_method == "client_mean":
-        use_feature_prop = False
-        full_data = False
-        propagation_mode = "client_mean"
-
+        use_feature_prop, full_data, propagation_mode = False, False, "client_mean"
     elif imputation_method == "full":
-        use_feature_prop = False
-        full_data = True
-        propagation_mode = "full"
-    elif imputation_method == "page_rank":
-        use_feature_prop = True
-        full_data = False
-        propagation_mode = "page_rank"
-    elif imputation_method == "random_walk":
-        use_feature_prop = True
-        full_data = False
-        propagation_mode = "random_walk"
-    elif imputation_method == "diffusion" or imputation_method == "difussion":
-        use_feature_prop = True
-        full_data = False
-        propagation_mode = "diffusion"
-    elif imputation_method == "efficient":
-        use_feature_prop = True
-        full_data = False
-        propagation_mode = "efficient"
-    elif imputation_method == "adjacency":
-        use_feature_prop = True
-        full_data = False
-        propagation_mode = "adjacency"
-    elif imputation_method == "propagation":
-        use_feature_prop = True
-        full_data = False
-        propagation_mode = "propagation"
-    elif imputation_method == "chebyshev_diffusion" or imputation_method == "chebyshev-diffusion":
-        use_feature_prop = True
-        full_data = False
-        propagation_mode = "chebyshev_diffusion"
-    elif imputation_method == "chebyshev_diffusion_operator" or imputation_method == "chebyshev-diffusion-operator":
-        use_feature_prop = True
-        full_data = False
-        propagation_mode = "chebyshev_diffusion_operator"
-    elif imputation_method == "appnp":
-        use_feature_prop = True
-        full_data = False
-        propagation_mode = "appnp"
-    elif imputation_method == "asymmetric_random_walk":
-        use_feature_prop = True
-        full_data = False
-        propagation_mode = "asymmetric_random_walk"
-    elif imputation_method == "heat_kernel_exact":
-        use_feature_prop = True
-        full_data = False
-        propagation_mode = "heat_kernel_exact"
+        use_feature_prop, full_data, propagation_mode = False, True, "full"
+    elif imputation_method in propagation_keys:
+        use_feature_prop, full_data, propagation_mode = True, False, imputation_method
     else:
-        # Default case to handle any unrecognized imputation method
-        use_feature_prop = False
-        full_data = False
-        print(f"Warning: Unrecognized imputation method '{imputation_method}'. Using default (zero imputation).")
+        known = sorted(PRIMARY_METHODS | propagation_keys | {"zero", "client_mean", "full"})
+        raise ValueError(f"Unrecognized imputation method: {imputation_method!r}. Known: {known}.")
 
     t_ds = time.perf_counter()
     data, dataset = load_dataset(

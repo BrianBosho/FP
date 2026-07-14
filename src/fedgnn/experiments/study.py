@@ -11,17 +11,12 @@ from typing import Any, Iterable
 import yaml
 from omegaconf import OmegaConf
 
+from src.fedgnn.methods import PRIMARY_METHODS
+
 
 SCHEMA_VERSION = 1
 ROLES = {"smoke", "exploratory", "confirmatory", "reproduction", "benchmark"}
-PRIMARY_METHODS = {
-    "zero_hop_owned_only",
-    "zero_fill_augmented",
-    "client_mean_fill_augmented",
-    "fedprop_adjacency_v1",
-    "fedprop_diffusion_v1",
-    "full_features_augmented",
-}
+# PRIMARY_METHODS re-exported from src.fedgnn.methods for existing importers.
 MATRIX_KEYS = {
     "dataset",
     "method",

@@ -20,6 +20,7 @@ from src.fedgnn.data.loaders import (
     load_and_split_with_khop,
     load_and_split_with_feature_prop
 )
+from src.fedgnn.methods import LEGACY_PROPAGATION_MODES, METHOD_REGISTRY, PRIMARY_METHODS, method_spec
 import numpy as np
 from src.fedgnn.utils.run import (
     setup_logging,
@@ -383,19 +384,11 @@ def load_data(
         config: Configuration dictionary from YAML file (optional)
     """
 
-    # Map stable method IDs to internal keys
-    method_aliases = {
-        "zero_hop_owned_only": "zero_hop",
-        "zero_fill_augmented": "zero",
-        "client_mean_fill_augmented": "client_mean",
-        "full_features_augmented": "full",
-        "fedprop_adjacency_v1": "adjacency",
-        "fedprop_diffusion_v1": "diffusion",
-    }
-    if data_loading_option in method_aliases:
-        data_loading_option = method_aliases[data_loading_option]
+    # Canonical method IDs -> internal loader keys, via src.fedgnn.methods.
+    if data_loading_option in PRIMARY_METHODS:
+        data_loading_option = method_spec(data_loading_option).loader_key
+    kh_options = ({s.loader_key for s in METHOD_REGISTRY.values()} | LEGACY_PROPAGATION_MODES) - {"zero_hop"}
 
-    kh_options = ["page_rank", "random_walk", "asymmetric_random_walk", "diffusion", "efficient", "adjacency", "propagation", "zero", "client_mean", "propagation", "full", "chebyshev_diffusion", "chebyshev-diffusion", "chebyshev_diffusion_operator", "chebyshev-diffusion-operator", "appnp", "heat_kernel_exact"]
     if data_loading_option == "full_dataset":
         t0 = time.time()
         out = load_dataset(
@@ -427,6 +420,10 @@ def load_data(
             config=config,
             timing_sink=timing_sink,
             materialized_inputs=materialized_inputs,
+        )
+    else:
+        raise ValueError(
+            f"Unknown data loading option: {data_loading_option!r}. Known: {sorted(PRIMARY_METHODS | kh_options)}."
         )
 
 
