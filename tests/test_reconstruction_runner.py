@@ -60,6 +60,13 @@ def test_effective_mode_substitution_can_be_disabled():
     assert resolve_effective_mode("diffusion", n_nodes=60000, num_edges=100000, config=cfg) == "diffusion"
 
 
+def test_explicit_diffusion_backend_is_dataset_level_not_threshold_level():
+    cfg = {"diffusion_backend": "chebyshev", "force_chebyshev_for_large_graphs": False}
+    assert resolve_effective_mode("diffusion", n_nodes=1000, num_edges=2000, config=cfg) == "chebyshev_diffusion"
+    cfg["diffusion_backend"] = "taylor"
+    assert resolve_effective_mode("diffusion", n_nodes=60000, num_edges=100000, config=cfg) == "diffusion"
+
+
 # ---------------------------------------------------------------------------
 # Synthetic dataset fixture (no real datasets touched)
 # ---------------------------------------------------------------------------

@@ -127,6 +127,7 @@ def build_cache_payload(
         "use_pe": cfg.get("use_pe"),
         "num_iterations": cfg.get("num_iterations"),
         "diffusion_t": cfg.get("diffusion_t"),
+        "diffusion_backend": cfg.get("diffusion_backend", "auto"),
         "alpha": cfg.get("alpha"),
         "feature_prop_init_strategy": cfg.get("feature_prop_init_strategy"),
         "feature_prop_tolerance": cfg.get("feature_prop_tolerance"),

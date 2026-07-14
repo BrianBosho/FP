@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import json
 
+import pytest
 import torch
 
+from src.fedgnn.data.data_utils import diffusion_kernel
 from src.fedgnn.data.propagation import propagate_features
 
 
@@ -27,6 +29,12 @@ def _chain_graph() -> torch.Tensor:
     return torch.tensor(
         [[0, 1, 1, 2], [1, 0, 2, 1]], dtype=torch.long
     )
+
+
+def test_materialized_diffusion_rejects_unrecorded_large_graph_fallback():
+    edge_index = torch.empty((2, 0), dtype=torch.long)
+    with pytest.raises(ValueError, match="select chebyshev_diffusion explicitly"):
+        diffusion_kernel(edge_index, 50001, "cpu", t=0.1)
 
 
 def test_intrinsic_result_exposes_requested_and_effective_mode_on_substitution():

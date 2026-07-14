@@ -164,6 +164,15 @@ def diffusion_kernel(edge_index: Tensor, num_nodes: int, device: str, t: float =
     # Ensure edge_index is on the correct device.
     edge_index = edge_index.to(device)
 
+    num_edges = edge_index.size(1)
+    avg_degree = num_edges / max(num_nodes, 1)
+    if num_nodes > 50000 or avg_degree > 20:
+        raise ValueError(
+            "the materialized Taylor heat kernel is unsafe for this large/dense "
+            "graph; select chebyshev_diffusion explicitly so the effective "
+            "operator is recorded"
+        )
+
     # Get graph Laplacian components.
     row, col = edge_index[0], edge_index[1]
 
@@ -207,33 +216,19 @@ def diffusion_kernel(edge_index: Tensor, num_nodes: int, device: str, t: float =
     del identity, neg_norm_adj
     torch.cuda.empty_cache()
 
-    # Use a more memory-efficient approach for large graphs
-    # For ogbn-arxiv (169,343 nodes), the full Taylor series is too memory-intensive
-    # Instead, use a simplified approximation: exp(-tL) ≈ I - tL (first-order approximation)
+    # Use a truncated Taylor series for graphs where materializing powers of L
+    # is tractable. Large/dense graphs must be routed through the explicitly
+    # recorded matrix-free Chebyshev approximation before reaching this helper.
+    diffusion = SparseTensor.eye(num_nodes).to(device)
+    taylor_term = SparseTensor.eye(num_nodes).to(device)
 
-    num_edges = row.size(0)
-    avg_degree = num_edges / max(num_nodes, 1)
-    # Dense graphs (avg_degree > 20) cause L^k Taylor terms to densify the sparse
-    # matrix exponentially — use first-order approximation to stay tractable.
-    if num_nodes > 50000 or avg_degree > 20:
-        # Use first-order approximation: exp(-tL) ≈ I - tL
-        identity_approx = SparseTensor.eye(num_nodes).to(device)
-        diffusion = identity_approx - sparse_scalar_mul(laplacian, t)
-    else:
-        # Use truncated Taylor series for smaller graphs
-        diffusion = SparseTensor.eye(num_nodes).to(device)
-        taylor_term = SparseTensor.eye(num_nodes).to(device)
+    for i in range(1, 5):
+        coef = ((-t) ** i) / math.factorial(i)
+        taylor_term = taylor_term @ laplacian
+        diffusion = diffusion + sparse_scalar_mul(taylor_term, coef)
 
-        # Compute exp(-tL) ≈ I - tL + (t²/2)L² - (t³/6)L³ + ... (using 2 terms for memory)
-        for i in range(1, 5):  # Reduced from 3 to 2 iterations
-            coef = ((-t) ** i) / math.factorial(i)
-            taylor_term = taylor_term @ laplacian
-            # Use the helper to multiply taylor_term by coef before adding
-            diffusion = diffusion + sparse_scalar_mul(taylor_term, coef)
-
-        # Clear intermediate results to free memory after loop
-        del taylor_term
-        torch.cuda.empty_cache()
+    del taylor_term
+    torch.cuda.empty_cache()
 
     return diffusion
 

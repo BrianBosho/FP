@@ -76,6 +76,7 @@ _SIMPLE_ALLOWED_KEYS = frozenset(
         "feature_prop_init_strategy",
         "fp_max_concurrent",
         "diffusion_t",
+        "diffusion_backend",
         "chebyshev_t",
         "chebyshev_k",
         "appnp_alpha",
@@ -237,6 +238,9 @@ def _resolve_config(raw: Mapping[str, Any]) -> dict[str, Any]:
     decay = _coalesce_alias(config, "decay", "weight_decay")
     if decay is None:
         decay = 0.0
+    diffusion_backend = str(config.get("diffusion_backend", "auto")).lower()
+    if diffusion_backend not in {"auto", "taylor", "chebyshev"}:
+        raise ValueError("diffusion_backend must be 'auto', 'taylor', or 'chebyshev'")
 
     config.update(
         {
@@ -251,6 +255,7 @@ def _resolve_config(raw: Mapping[str, Any]) -> dict[str, Any]:
             "num_rounds": int(num_rounds),
             "epochs": int(config.get("epochs", 1)),
             "decay": float(decay),
+            "diffusion_backend": diffusion_backend,
             "hop": resolved_hop,
             "device": str(config.get("device", "cpu")),
             "aggregation": str(config.get("aggregation", "fedavg_weighted")),
@@ -355,8 +360,10 @@ def run_experiment(config: Mapping[str, Any], output_dir: str | Path) -> dict[st
             propagation_contract = {
                 "requested_mode": requested,
                 "effective_modes": effective,
+                "diffusion_backend": resolved["diffusion_backend"],
                 "operator_substitution_opt_in": bool(
-                    resolved["force_chebyshev_for_large_graphs"]
+                    resolved["diffusion_backend"] == "chebyshev"
+                    or resolved["force_chebyshev_for_large_graphs"]
                 ),
             }
         result = run_reference(

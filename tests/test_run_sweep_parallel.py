@@ -108,6 +108,31 @@ def test_wandb_uses_resolved_config_and_subprocess_status(tmp_path, monkeypatch)
     assert captured["logs"] == [({"loss": 0.5}, {"step": 1})]
     assert captured["summary"]["scheduler/status"] == "failure"
     assert captured["summary"]["scheduler/return_code"] == 3
+    assert captured["config"] == {"dataset": "Cora", "use_wandb": False}
+    assert (run_dir / "wandb_upload.json").exists()
+
+
+def test_resume_repairs_missing_wandb_upload_without_rerunning(tmp_path, monkeypatch):
+    config = tmp_path / "sweep.yaml"
+    config.write_text("dataset: Cora\nsweep:\n  seed: [0]\n", encoding="utf-8")
+    run_dir = tmp_path / "out" / "run_0001_seed-0"
+    run_dir.mkdir(parents=True)
+    (run_dir / "config.yaml").write_text("dataset: Cora\nseed: 0\n", encoding="utf-8")
+    (run_dir / "result.json").write_text('{"status": "success"}\n', encoding="utf-8")
+    repaired = []
+    monkeypatch.setattr(
+        "scripts.run_sweep_parallel.log_wandb",
+        lambda pending, **kwargs: repaired.append((pending.name, kwargs["project"])),
+    )
+
+    assert run_parallel_sweep(
+        config,
+        tmp_path / "out",
+        command="python -c 'raise RuntimeError(\"must not run\")'",
+        wandb_project="TMLR",
+        poll_seconds=0.01,
+    ) == 0
+    assert repaired == [("run_0001_seed-0", "TMLR")]
 
 
 def test_wandb_upload_failure_marks_scheduler_incomplete(tmp_path, monkeypatch):

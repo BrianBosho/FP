@@ -37,6 +37,8 @@ from __future__ import annotations
 import argparse
 import csv
 from dataclasses import dataclass
+from datetime import datetime, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -204,6 +206,69 @@ def _flatten_scalars(value: Any, prefix: str = "", limit: int = 3) -> dict[str, 
     return {prefix: value} if prefix else {}
 
 
+def _wandb_run_id(pending: PendingCondition, project: str) -> str:
+    """Return a stable W&B id for one project/config condition."""
+
+    payload = {
+        "project": project,
+        "study": pending.study,
+        "name": pending.name,
+        "config": pending.config,
+    }
+    canonical = json.dumps(
+        payload, sort_keys=True, separators=(",", ":"), default=str
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:24]
+
+
+def _wandb_marker_path(pending: PendingCondition) -> Path:
+    return pending.run_dir / "wandb_upload.json"
+
+
+def _wandb_upload_matches(
+    pending: PendingCondition,
+    *,
+    project: str,
+    entity: str | None,
+    mode: str,
+) -> bool:
+    try:
+        marker = json.loads(_wandb_marker_path(pending).read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        return False
+    return (
+        isinstance(marker, Mapping)
+        and marker.get("status") == "success"
+        and marker.get("project") == project
+        and marker.get("entity") == entity
+        and marker.get("mode") == mode
+        and marker.get("run_id") == _wandb_run_id(pending, project)
+    )
+
+
+def _write_wandb_marker(
+    pending: PendingCondition,
+    *,
+    project: str,
+    entity: str | None,
+    mode: str,
+) -> None:
+    path = _wandb_marker_path(pending)
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    payload = {
+        "status": "success",
+        "project": project,
+        "entity": entity,
+        "mode": mode,
+        "run_id": _wandb_run_id(pending, project),
+        "uploaded_at": datetime.now(timezone.utc).isoformat(),
+    }
+    temporary.write_text(
+        json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    temporary.replace(path)
+
+
 def log_wandb(
     pending: PendingCondition,
     *,
@@ -239,6 +304,8 @@ def log_wandb(
         project=project,
         entity=entity,
         mode=mode,
+        id=_wandb_run_id(pending, project),
+        resume="allow" if mode == "online" else None,
         group=group,
         job_type="fedprop",
         name=f"{pending.study}/{pending.name}" if pending.study else pending.name,
@@ -269,6 +336,12 @@ def log_wandb(
         run.summary.update(summary)
     finally:
         run.finish()
+    _write_wandb_marker(
+        pending,
+        project=project,
+        entity=entity,
+        mode=mode,
+    )
 
 
 def _build_pending(
@@ -379,14 +452,42 @@ def run_parallel_sweep(
     if not command_prefix:
         raise ValueError("runner command cannot be empty")
 
-    queue = [item for item in pending if not (resume and successful_match(item.run_dir, item.config))]
-    skipped = len(pending) - len(queue)
+    queue: list[PendingCondition] = []
+    skipped = 0
+    wandb_failures = 0
+    for item in pending:
+        if not (resume and successful_match(item.run_dir, item.config)):
+            queue.append(item)
+            continue
+        skipped += 1
+        if wandb_project and not _wandb_upload_matches(
+            item,
+            project=wandb_project,
+            entity=wandb_entity,
+            mode=wandb_mode,
+        ):
+            try:
+                log_wandb(
+                    item,
+                    return_code=0,
+                    project=wandb_project,
+                    entity=wandb_entity,
+                    mode=wandb_mode,
+                    group=wandb_group,
+                )
+                print(f"W&B REPAIRED {item.name}", flush=True)
+            except Exception as exc:
+                wandb_failures += 1
+                print(
+                    f"W&B repair failed for {item.name}: {exc}",
+                    file=sys.stderr,
+                    flush=True,
+                )
     if skipped:
         print(f"SKIP {skipped} matching successful condition(s)", flush=True)
     active: list[ActiveCondition] = []
     reserved: set[str] = set()
     failures = 0
-    wandb_failures = 0
     stop_launching = False
 
     while queue or active:

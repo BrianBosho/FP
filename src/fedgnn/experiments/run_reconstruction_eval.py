@@ -79,7 +79,7 @@ _BASELINE_HPARAM_KEYS = ["num_clients", "hop"]
 _PROPAGATION_HPARAM_KEYS = [
     "num_clients", "hop", "alpha", "feature_prop_tolerance",
     "diffusion_t", "appnp_alpha", "chebyshev_k", "chebyshev_t",
-    "force_chebyshev_for_large_graphs",
+    "diffusion_backend", "force_chebyshev_for_large_graphs",
 ]
 
 

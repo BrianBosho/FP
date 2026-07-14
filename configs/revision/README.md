@@ -41,42 +41,32 @@ FedAvg, best-validation-loss checkpoint restoration, explicit operator parameter
 and explicit seed expansion. The Arxiv five-seed limit is deliberate and must
 be reported as `n=5` unless a resource pilot justifies expanding it.
 
+The diffusion backend is frozen explicitly: Planetoid uses the materialized
+Taylor heat-kernel approximation, while every OGBN-Arxiv client uses the
+matrix-free Chebyshev approximation to that heat-kernel action. The effective
+backend is saved in each resolved config and result; no client may silently
+switch to a first-order operator because of graph size.
+
 The configs currently set W&B off because the simple runner intentionally does
 not import or initialize W&B. A launcher may add optional W&B logging only after
 the run-level logging contract has been verified; these YAMLs must not be
 treated as W&B-tracked evidence in their current form.
 
-## Overnight primary-panel command
+## Complete resumable launcher
 
-After validating the files and confirming that the W&B credentials are already
-available to the `fedgnn` environment, run the primary panel with one shared
-resource-aware scheduler. The command is resumable: successful condition
-directories are skipped on restart, while failed or incomplete conditions are
-rerun. `--keep-going` lets an isolated failure leave the rest of the queue
-running. The optional beta-10 Pubmed diagnostic is intentionally not included.
+The checked-in launcher validates the frozen optimizer/model settings, asserts
+the exact 420-primary + 60-diagnostic condition count, checks W&B and CUDA,
+runs critical tests, and then starts one shared resource-aware scheduler. It is
+resumable: successful condition directories are skipped, failed or incomplete
+conditions are rerun, and a missing W&B upload is repaired without retraining.
 
 ```bash
-cd /home/bosho/lab/codebases/fp
-PY=/home/bosho/.conda/envs/fedgnn/bin/python
-OUT=experiments/results/revision_overnight
-mkdir -p "$OUT"
-
-"$PY" scripts/validate_revision_configs.py configs/revision/*.yaml
-nohup "$PY" -u scripts/run_sweep_parallel.py \
-  --config configs/revision/cora_l1_closure.yaml \
-           configs/revision/ogbn_arxiv_l1_closure.yaml \
-           configs/revision/pubmed_l1_closure.yaml \
-           configs/revision/citeseer_l1_closure.yaml \
-  --output "$OUT" --run --max-workers 2 \
-  --gpu-min-free-mb 8192 --poll-seconds 30 --keep-going \
-  --wandb-project fedprop-tmlr-revision --wandb-mode online \
-  > "$OUT/scheduler.log" 2>&1 &
-echo $! > "$OUT/scheduler.pid"
+nohup /home/bosho/lab/codebases/fp/scripts/run_revision_overnight.sh >/dev/null 2>&1 &
 ```
 
-Use `wandb login` once before launching online mode. If credentials or network
-access are unavailable, replace `--wandb-mode online` with `offline`; local
-W&B runs can then be uploaded later with `wandb sync`, while `config.yaml`,
-`metrics.csv`, and `result.json` remain authoritative. Monitor with
-`tail -f "$OUT/scheduler.log"` and check the process using
-`kill -0 "$(cat "$OUT/scheduler.pid")"`.
+The default output is `$FEDPROP_HOME/revision_full_480` (falling back to
+`/home/bosho/lab/experiment_store/fedprop/revision_full_480`). Use `wandb login`
+once before online mode. Override with `WANDB_MODE=offline` if needed. Monitor
+`scheduler.log` in the output directory; `scheduler.pid` and `scheduler.exit`
+record process state and final status. Set `PREFLIGHT_ONLY=1` to exercise all
+guards without launching experiments.

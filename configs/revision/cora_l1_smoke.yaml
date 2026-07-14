@@ -28,6 +28,7 @@ feature_prop_init_strategy: zero
 # same operator definition with the full iteration budget.
 num_iterations: 2
 diffusion_t: 0.1
+diffusion_backend: taylor
 alpha: 0.5
 force_chebyshev_for_large_graphs: false
 

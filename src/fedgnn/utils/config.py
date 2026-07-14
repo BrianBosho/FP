@@ -25,7 +25,7 @@ _KNOWN_TOP_LEVEL_KEYS: frozenset[str] = frozenset({
     "num_iterations", "feature_prop_tolerance", "feature_prop_relative_tolerance",
     "log_feature_prop_energy", "feature_prop_device", "fp_max_concurrent",
     "prop_dtype", "feature_prop_init_strategy",
-    "diffusion_t", "chebyshev_k", "chebyshev_t", "force_chebyshev_for_large_graphs",
+    "diffusion_t", "diffusion_backend", "chebyshev_k", "chebyshev_t", "force_chebyshev_for_large_graphs",
     "alpha",
     # PE
     "pe_r", "pe_P", "normalize", "rfp_qr_max_nodes",

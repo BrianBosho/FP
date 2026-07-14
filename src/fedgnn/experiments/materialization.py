@@ -165,7 +165,8 @@ def graph_hash(
 def effective_method_hash(method: str, config: dict[str, Any]) -> str:
     propagation_keys = (
         "num_iterations", "feature_prop_tolerance", "feature_prop_init_strategy",
-        "diffusion_t", "alpha",
+        "diffusion_t", "diffusion_backend", "chebyshev_t", "chebyshev_k",
+        "force_chebyshev_for_large_graphs", "alpha",
     )
     spec = method_spec(method)
     return canonical_hash({

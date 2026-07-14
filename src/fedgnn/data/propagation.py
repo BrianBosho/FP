@@ -126,14 +126,21 @@ def resolve_effective_mode(mode: str, n_nodes: int, num_edges: int,
                            config: dict | None = None) -> str:
     """Return the propagation mode that will actually execute.
 
-    ``mode="diffusion"`` is silently substituted with ``"chebyshev_diffusion"``
+    ``mode="diffusion"`` is explicitly resolved to ``"chebyshev_diffusion"``
     on large/dense graphs to avoid Taylor-series densification (see the call
-    site in ``propagate_features``). Callers that need to *record* which
+    site in ``propagate_features``). Callers that need to record which
     operator actually ran (e.g. the reconstruction runner, so results aren't
     mislabeled) must use this same resolution logic rather than duplicating it,
     since the threshold is per-subgraph and can differ client-to-client.
     """
     config = config or {}
+    backend = str(config.get("diffusion_backend", "auto")).lower()
+    if backend not in {"auto", "taylor", "chebyshev"}:
+        raise ValueError("diffusion_backend must be 'auto', 'taylor', or 'chebyshev'")
+    if mode == "diffusion" and backend == "chebyshev":
+        return "chebyshev_diffusion"
+    if mode == "diffusion" and backend == "taylor":
+        return "diffusion"
     avg_degree = num_edges / max(n_nodes, 1)
     if (
         mode == "diffusion"

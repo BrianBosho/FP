@@ -24,7 +24,10 @@ feature_prop_relative_tolerance: false
 feature_prop_init_strategy: zero
 num_iterations: 50
 diffusion_t: 0.1
+diffusion_backend: chebyshev
 alpha: 0.5
+# The matrix-free Chebyshev action is the frozen, explicitly recorded
+# approximation of the same heat kernel on Arxiv; materializing L^k is unsafe.
 force_chebyshev_for_large_graphs: false
 
 device: cuda

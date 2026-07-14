@@ -44,6 +44,65 @@ REQUIRED_PROTOCOL = {
     "checkpoint_metric": "validation_loss",
 }
 
+COMMON_FROZEN_SETTINGS = {
+    "num_rounds": 400,
+    "epochs": 3,
+    "decay": 0.0005,
+    "momentum": 0.0,
+    "grad_clip_norm": 1.0,
+    "num_iterations": 50,
+    "diffusion_t": 0.1,
+    "alpha": 0.5,
+    "feature_prop_tolerance": 1.0e-6,
+    "feature_prop_relative_tolerance": False,
+    "feature_prop_init_strategy": "zero",
+    "device": "cuda",
+    "feature_prop_device": "cuda",
+}
+
+DATASET_FROZEN_SETTINGS = {
+    "Cora": {
+        "optimizer": "SGD",
+        "lr": 0.5,
+        "force_chebyshev_for_large_graphs": False,
+        "diffusion_backend": "taylor",
+        "architecture": {
+            "hidden_dim": 16, "num_layers": 2, "dropout": 0.5,
+            "normalization": "none",
+        },
+    },
+    "Citeseer": {
+        "optimizer": "SGD",
+        "lr": 0.5,
+        "force_chebyshev_for_large_graphs": False,
+        "diffusion_backend": "taylor",
+        "architecture": {
+            "hidden_dim": 16, "num_layers": 2, "dropout": 0.5,
+            "normalization": "none",
+        },
+    },
+    "Pubmed": {
+        "optimizer": "Adam",
+        "lr": 0.01,
+        "force_chebyshev_for_large_graphs": False,
+        "diffusion_backend": "taylor",
+        "architecture": {
+            "hidden_dim": 16, "num_layers": 2, "dropout": 0.5,
+            "normalization": "none",
+        },
+    },
+    "ogbn-arxiv": {
+        "optimizer": "Adam",
+        "lr": 0.001,
+        "force_chebyshev_for_large_graphs": False,
+        "diffusion_backend": "chebyshev",
+        "architecture": {
+            "hidden_dim": 256, "num_layers": 3, "dropout": 0.5,
+            "normalization": "batch",
+        },
+    },
+}
+
 
 def validate_config(path: str | Path) -> dict[str, Any]:
     """Return a compact validation report or raise ``ValueError``."""
@@ -60,6 +119,7 @@ def validate_config(path: str | Path) -> dict[str, Any]:
         raise ValueError(f"{source}: missing non-empty 'sweep' mapping")
 
     conditions = expand_sweep(raw)
+    is_smoke = "smoke" in source.stem
     methods = {str(condition["method"]) for condition in conditions}
     missing = sorted(PRIMARY_METHODS - methods)
     extra = sorted(methods - PRIMARY_METHODS)
@@ -81,11 +141,42 @@ def validate_config(path: str | Path) -> dict[str, Any]:
                     f"{source}: condition {index} violates {key}={expected!r}; "
                     f"got {condition.get(key)!r}"
                 )
+        if not is_smoke:
+            for key, expected in COMMON_FROZEN_SETTINGS.items():
+                if condition.get(key) != expected:
+                    raise ValueError(
+                        f"{source}: condition {index} violates frozen {key}={expected!r}; "
+                        f"got {condition.get(key)!r}"
+                    )
+            dataset = str(condition.get("dataset"))
+            if dataset not in DATASET_FROZEN_SETTINGS:
+                raise ValueError(
+                    f"{source}: condition {index} has unsupported revision "
+                    f"dataset {dataset!r}"
+                )
+            dataset_settings = DATASET_FROZEN_SETTINGS[dataset]
+            for key in (
+                "optimizer", "lr", "force_chebyshev_for_large_graphs",
+                "diffusion_backend",
+            ):
+                expected = dataset_settings[key]
+                if condition.get(key) != expected:
+                    raise ValueError(
+                        f"{source}: condition {index} violates frozen {dataset} {key}={expected!r}; "
+                        f"got {condition.get(key)!r}"
+                    )
+            architectures = condition.get("model_architecture")
+            actual_architecture = architectures.get("GCN") if isinstance(architectures, dict) else None
+            if actual_architecture != dataset_settings["architecture"]:
+                raise ValueError(
+                    f"{source}: condition {index} violates frozen {dataset} GCN architecture; "
+                    f"expected {dataset_settings['architecture']!r}, got {actual_architecture!r}"
+                )
         # _resolve_config is the authoritative scalar-schema check.  It also
         # rejects accidental list-valued scientific fields after expansion.
         _resolve_config(condition)
 
-    if "smoke" in source.stem:
+    if is_smoke:
         tier = "smoke"
     elif "diagnostic" in source.stem:
         tier = "diagnostic"
