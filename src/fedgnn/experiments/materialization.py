@@ -10,11 +10,9 @@ import io
 import json
 import os
 from pathlib import Path
-import random
 import tempfile
 from typing import Any
 
-import numpy as np
 import torch
 
 from src.fedgnn.data.loaders import load_dataset
@@ -25,6 +23,7 @@ from src.fedgnn.data.partitioning import (
 from src.fedgnn.experiments.identity import canonical_hash, canonical_json
 from src.fedgnn.experiments.study import AtomicCondition
 from src.fedgnn.methods import FEATURE_PROP_METHODS, method_spec
+from src.fedgnn.utils.rng import fork_global_rng, seed_all
 
 
 MATERIALIZATION_SCHEMA_VERSION = 1
@@ -195,14 +194,8 @@ def model_init_hash(
     seed: int,
 ) -> str:
     """Instantiate the real model while preserving all caller RNG state."""
-    python_state = random.getstate()
-    numpy_state = np.random.get_state()
-    torch_state = torch.random.get_rng_state()
-    cuda_states = torch.cuda.get_rng_state_all() if torch.cuda.is_initialized() else None
-    try:
-        random.seed(seed)
-        np.random.seed(seed)
-        torch.manual_seed(seed)
+    with fork_global_rng():
+        seed_all(seed)
         from src.fedgnn.fl.run import instantiate_model
 
         with redirect_stdout(io.StringIO()):
@@ -210,12 +203,6 @@ def model_init_hash(
                 model_type, input_dim, num_classes, "cpu", dataset_name, config
             )
         return hash_model_state(model)
-    finally:
-        random.setstate(python_state)
-        np.random.set_state(numpy_state)
-        torch.random.set_rng_state(torch_state)
-        if cuda_states is not None:
-            torch.cuda.set_rng_state_all(cuda_states)
 
 
 def _persist_input(path: Path, payload: dict[str, Any]) -> None:

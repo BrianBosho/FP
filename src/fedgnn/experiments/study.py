@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from itertools import product
 from pathlib import Path
 import re
-from typing import Any, Iterable
+from typing import Any, Iterable, TypedDict
 
 import yaml
 from omegaconf import OmegaConf
@@ -47,6 +47,36 @@ class StudyValidationError(ValueError):
     """Raised when a canonical study document is ambiguous or incomplete."""
 
 
+class SeedBundle(TypedDict):
+    """Explicit, independently-consumed RNG seed streams.
+
+    Every field here MUST have exactly one real, grep-able consumer in
+    ``src/``. Do not add a field until you can point at the code that reads
+    it, and delete a field the moment its last consumer goes away -- an
+    unread seed recorded in a result manifest is provenance fiction. See the
+    per-field consumer map below (kept here so it travels with the type):
+
+      data_split          -> src/fedgnn/data/datasets.py (_load_webkb node-split RNG)
+      partition            -> src/fedgnn/data/partitioning.py (label_dirichlet_partition draw)
+      model_init            -> src/fedgnn/fl/run.py (global model construction, scoped reseed)
+      client_training        -> src/fedgnn/fl/client.py -> fl/train.py train()/train_with_minibatch()
+      dataloader              -> src/fedgnn/fl/train.py train_with_minibatch() NeighborLoader(generator=...)
+      positional_encoding      -> src/fedgnn/data/positional_encoding.py generate_rfp_encoding()
+
+    ``study`` (root-level, unread) and ``propagation`` (no reachable
+    stochastic propagation code path; the only propagation-adjacent
+    randomness is the out-of-scope ``adaptive_t`` diameter sampler) were
+    dropped: recording them would be fiction.
+    """
+
+    data_split: int
+    partition: int
+    model_init: int
+    client_training: int
+    dataloader: int
+    positional_encoding: int
+
+
 @dataclass(frozen=True)
 class AtomicCondition:
     """One scalar scientific condition produced from a study matrix."""
@@ -56,7 +86,7 @@ class AtomicCondition:
     role: str
     requested: dict[str, Any]
     resolved: dict[str, Any]
-    seed_bundle: dict[str, int]
+    seed_bundle: SeedBundle
 
 
 def _as_plain(value: Any) -> Any:
@@ -149,16 +179,16 @@ def load_study(path: str | Path) -> dict[str, Any]:
     return raw
 
 
-def _seed_bundle(root_seed: int) -> dict[str, int]:
-    # Derived seeds are recorded explicitly in every resolved atomic config.
+def _seed_bundle(root_seed: int) -> SeedBundle:
+    # Every field here is fed to exactly one real RNG consumer (see
+    # SeedBundle's docstring). Do not add a field back without wiring it.
     return {
-        "study": root_seed,
         "data_split": root_seed,
         "partition": root_seed,
         "model_init": root_seed,
         "client_training": root_seed,
         "dataloader": root_seed,
-        "propagation": root_seed,
+        "positional_encoding": root_seed,
     }
 
 
@@ -224,8 +254,18 @@ def expand_study(document_or_path: dict[str, Any] | str | Path) -> list[AtomicCo
                 "num_clients": int(requested["num_clients"]),
                 "beta": requested["beta"],
                 "hop": int(requested["hop"]),
+                # `experiment_seed` is kept only for legacy, non-canonical
+                # config paths (e.g. run_experiments.py) that still read it
+                # directly. Canonical execution reads the explicit
+                # `*_seed` keys below instead, one per independently
+                # consumed RNG stream.
                 "experiment_seed": seed,
                 "partition_seed": seed_bundle["partition"],
+                "data_split_seed": seed_bundle["data_split"],
+                "model_init_seed": seed_bundle["model_init"],
+                "client_training_seed": seed_bundle["client_training"],
+                "dataloader_seed": seed_bundle["dataloader"],
+                "positional_encoding_seed": seed_bundle["positional_encoding"],
                 "seed_bundle": seed_bundle,
                 "repetitions": 1,
                 "use_wandb": bool(defaults.get("use_wandb", False)),

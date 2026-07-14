@@ -285,7 +285,12 @@ class GraphDataset:
 
         split_seed = 0
         if config is not None and hasattr(config, "get"):
-            configured_seed = config.get("experiment_seed")
+            # `data_split_seed` is the explicit stream for node-split
+            # selection; `experiment_seed` remains a fallback for legacy,
+            # non-canonical configs that only set the generic seed.
+            configured_seed = config.get("data_split_seed")
+            if configured_seed is None:
+                configured_seed = config.get("experiment_seed")
             if configured_seed is not None:
                 split_seed = int(configured_seed)
             elif config.get("webkb_split_index") is not None:

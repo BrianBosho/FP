@@ -203,7 +203,7 @@ def get_in_comm_indexes(edge_index: torch.Tensor, split_data_indexes: list,
 def _process_client_fp_pe(
     i, client_data, use_feature_prop, use_pe,
     config, DEVICE, num_iterations, fp_tolerance, mode, log_file,
-    init_strategy, pe_r, pe_P, normalize, rfp_qr_max_nodes, experiment_seed,
+    init_strategy, pe_r, pe_P, normalize, rfp_qr_max_nodes, positional_encoding_seed,
 ):
     """Run FP then PE for a single client. Safe to call from multiple threads
     as long as each thread receives a unique log_file path (or None)."""
@@ -316,7 +316,10 @@ def _process_client_fp_pe(
 
     if use_pe:
         client_data.original_feature_dim = client_data.x.size(1)
-        rfp_seed = None if experiment_seed is None else int(experiment_seed) + int(i)
+        rfp_seed = (
+            None if positional_encoding_seed is None
+            else int(positional_encoding_seed) + int(i)
+        )
         rfp = generate_rfp_encoding(
             edge_index=client_data.edge_index,
             num_nodes=client_data.num_nodes,
@@ -524,6 +527,15 @@ def partition_data(data: Data, num_clients: int, beta: float, device, hop: int =
         elif experiment_seed is not None:
             partition_seed = int(experiment_seed)
 
+    # positional_encoding is its own explicit RNG stream (RFP is seeded
+    # per-client below); `experiment_seed` remains a fallback for legacy,
+    # non-canonical configs that only set the generic seed.
+    positional_encoding_seed = None
+    if config is not None:
+        positional_encoding_seed = config.get("positional_encoding_seed")
+        if positional_encoding_seed is None:
+            positional_encoding_seed = experiment_seed
+
     partition_label_policy = "all_nodes"
     if config is not None:
         partition_label_policy = config.get("partition_label_policy", "all_nodes")
@@ -611,7 +623,7 @@ def partition_data(data: Data, num_clients: int, beta: float, device, hop: int =
         num_iterations=num_iterations, fp_tolerance=fp_tolerance,
         mode=mode, init_strategy=init_strategy,
         pe_r=pe_r, pe_P=pe_P, normalize=normalize,
-        rfp_qr_max_nodes=rfp_qr_max_nodes, experiment_seed=experiment_seed,
+        rfp_qr_max_nodes=rfp_qr_max_nodes, positional_encoding_seed=positional_encoding_seed,
     )
 
     final_subgraphs = [None] * num_clients

@@ -113,6 +113,13 @@ def build_cache_payload(
         "fulltraining_flag": bool(fulltraining_flag),
         "experiment_seed": cfg.get("experiment_seed"),
         "partition_seed": cfg.get("partition_seed"),
+        # Explicit streams that can independently change cached tensor
+        # content: node-split selection and RFP positional encoding. The
+        # other explicit streams (model_init/client_training/dataloader)
+        # affect training, not the cached graph/feature tensors, so they are
+        # deliberately excluded from this fingerprint.
+        "data_split_seed": cfg.get("data_split_seed"),
+        "positional_encoding_seed": cfg.get("positional_encoding_seed"),
         "partition_label_policy": cfg.get("partition_label_policy", "all_nodes"),
         "materialized_split_hash": cfg.get("materialized_split_hash"),
         "materialized_partition_hash": cfg.get("materialized_partition_hash"),

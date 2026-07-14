@@ -243,8 +243,12 @@ def load_and_split_with_khop(name: str, device, num_clients: int = 10, beta: flo
             rfp_qr_max_nodes = config.get("rfp_qr_max_nodes", rfp_qr_max_nodes)
 
         pe_seed = None
-        if config is not None and config.get("experiment_seed") is not None:
-            pe_seed = int(config.get("experiment_seed"))
+        if config is not None:
+            _pe_seed_val = config.get("positional_encoding_seed")
+            if _pe_seed_val is None:
+                _pe_seed_val = config.get("experiment_seed")
+            if _pe_seed_val is not None:
+                pe_seed = int(_pe_seed_val)
 
         t_pe = time.perf_counter()
         data.original_feature_dim = data.x.size(1)

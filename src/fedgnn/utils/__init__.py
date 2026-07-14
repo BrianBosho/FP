@@ -20,6 +20,7 @@ from .project_paths import (
     find_repo_root,
     resolve_results_and_summary_dirs,
 )
+from .rng import fork_global_rng, seed_all
 from .run import (
     setup_logging,
     log_training_results,
@@ -65,6 +66,9 @@ __all__ = [
     "ResolvedResultsPaths",
     "find_repo_root",
     "resolve_results_and_summary_dirs",
+    # rng
+    "fork_global_rng",
+    "seed_all",
     # run
     "setup_logging",
     "log_training_results",

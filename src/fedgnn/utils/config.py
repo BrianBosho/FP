@@ -16,6 +16,8 @@ _KNOWN_TOP_LEVEL_KEYS: frozenset[str] = frozenset({
     "num_rounds", "epochs", "lr", "optimizer", "decay", "repetitions",
     "early_stopping_patience", "log_per_round", "log_global_test_per_round",
     "fulltraining_flag", "experiment_seed", "partition_seed",
+    "data_split_seed", "model_init_seed", "client_training_seed",
+    "dataloader_seed", "positional_encoding_seed",
     "role",
     # Aggregation / BN
     "aggregation", "bn_fl_strategy",

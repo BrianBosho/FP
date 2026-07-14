@@ -8,6 +8,7 @@ from src.fedgnn.data.shard_cache import is_shard_ref
 from src.fedgnn.utils.telemetry import TelemetryCollector, config_hash as telemetry_config_hash
 import pandas as pd
 from src.fedgnn.utils.config import load_config
+from src.fedgnn.utils.rng import fork_global_rng, seed_all
 from src.fedgnn.utils.wandb import initialize_wandb, log_client_training_metrics, log_test_metrics
 from dotenv import load_dotenv
 load_dotenv()
@@ -564,24 +565,38 @@ def run_with_server(
 
     rounds = cfg['num_rounds']
 
-    # C5: if experiment_seed is set, seed the global RNGs right before the
+    # C5: if a model_init seed is set, seed the global RNGs right before the
     # server-side model is instantiated so that the initial weights (which
     # get broadcast to every client at round -1 via Server.__init__) are
-    # deterministic.  No-op when experiment_seed is None (default / legacy).
-    _es = cfg.get("experiment_seed") if hasattr(cfg, "get") else None
-    if _es is not None:
-        try:
-            from src.fedgnn.fl.train import set_seed as _set_seed
-            _set_seed(int(_es))
-        except Exception as _e:
-            print(f"[run] Warning: failed to apply experiment_seed={_es!r}: {_e}")
+    # deterministic. `model_init_seed` is the explicit stream this run's
+    # materialized `model_init_hash` was computed from
+    # (see experiments/materialization.py::model_init_hash); `experiment_seed`
+    # remains a fallback for legacy, non-canonical configs. The reseed is
+    # scoped with fork_global_rng() so model construction depends only on
+    # this seed -- never on how many other RNG draws happened first -- and so
+    # it cannot leak forward into client training / dataloader draws.
+    # No-op when no seed is configured (default / legacy).
+    _model_init_seed = cfg.get("model_init_seed") if hasattr(cfg, "get") else None
+    if _model_init_seed is None:
+        _model_init_seed = cfg.get("experiment_seed") if hasattr(cfg, "get") else None
 
     # Server model stays on CPU: it only aggregates weights and tests on CPU data.
     # All CUDA compute happens inside Ray worker actors (FLClient). Keeping the
     # server on CPU avoids the CUDA driver fork-safety issue (driver process
     # cannot use CUDA after Ray has spawned CUDA-enabled workers).
     _t_actor = time.time()
-    model = instantiate_model(model_type, input_dim, dataset.num_classes, "cpu", dataset_name, cfg)
+    _model_init_rng_scope = fork_global_rng() if _model_init_seed is not None else None
+    if _model_init_rng_scope is not None:
+        _model_init_rng_scope.__enter__()
+        try:
+            seed_all(int(_model_init_seed))
+        except Exception as _e:
+            print(f"[run] Warning: failed to apply model_init_seed={_model_init_seed!r}: {_e}")
+    try:
+        model = instantiate_model(model_type, input_dim, dataset.num_classes, "cpu", dataset_name, cfg)
+    finally:
+        if _model_init_rng_scope is not None:
+            _model_init_rng_scope.__exit__(None, None, None)
     observed_scientific_hashes = None
     if materialized_inputs is not None:
         from src.fedgnn.experiments.materialization import (
@@ -785,7 +800,9 @@ def run_with_server(
             use_pe_val = use_pe_val[0] if use_pe_val else False
         if cfg.get("global_eval_pe_mode", "local") == "global_compute" and use_pe_val:
             from src.fedgnn.data.positional_encoding import generate_rfp_encoding
-            pe_seed = cfg.get("experiment_seed")
+            pe_seed = cfg.get("positional_encoding_seed")
+            if pe_seed is None:
+                pe_seed = cfg.get("experiment_seed")
             print(f"[C2] Recomputing RFP on global graph before test_global_model")
             original_feature_dim = getattr(data, "original_feature_dim", None)
             if original_feature_dim is None and clients_data and hasattr(clients_data[0], "original_feature_dim"):
@@ -1111,10 +1128,23 @@ def main_experiment(
                 )
                 current_cfg = cfg.copy()
 
-                # C5: derive per-repetition seed from experiment_seed
+                # C5: derive per-repetition seed from experiment_seed (legacy
+                # fallback stream) and from each explicit seed stream that
+                # used to be derived from it, so repeated (non-canonical,
+                # repetitions>1) runs keep varying every stream together.
+                # Canonical runs always use repetitions=1, so this is a no-op
+                # (i == 0) on the paired-comparison path.
                 base_seed = cfg.get("experiment_seed")
                 if base_seed is not None:
                     current_cfg["experiment_seed"] = int(base_seed) + i
+                for _seed_key in (
+                    "data_split_seed", "model_init_seed",
+                    "client_training_seed", "dataloader_seed",
+                    "positional_encoding_seed",
+                ):
+                    _base = cfg.get(_seed_key)
+                    if _base is not None:
+                        current_cfg[_seed_key] = int(_base) + i
 
                 # Only process wandb config if wandb is enabled and initialized
                 if use_wandb and wandb.run is not None:

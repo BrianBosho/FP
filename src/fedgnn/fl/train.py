@@ -201,7 +201,7 @@ def test(model, data):
         acc = int(correct) / test_total if test_total > 0 else float('nan')
     return acc
 
-def train_with_minibatch(model, data, epochs, optimizer, criterion, writer, batch_size=1024, num_neighbors=[10, 10, 10], use_amp=False, seed=None, grad_clip_norm=1.0):
+def train_with_minibatch(model, data, epochs, optimizer, criterion, writer, batch_size=1024, num_neighbors=[10, 10, 10], use_amp=False, seed=None, grad_clip_norm=1.0, dataloader_seed=None):
     """
     Train the model using mini-batches to reduce memory consumption
 
@@ -215,6 +215,10 @@ def train_with_minibatch(model, data, epochs, optimizer, criterion, writer, batc
         batch_size: Size of mini-batches
         num_neighbors: Number of neighbors to sample at each layer
         use_amp: Whether to use automatic mixed precision
+        dataloader_seed: Optional seed for the NeighborLoader's shuffle order,
+            via a local ``torch.Generator``. Independent of ``seed``
+            (client_training) -- unlike the reseed below, it never touches
+            global RNG state.
 
     Returns:
         loss: Final validation loss
@@ -239,13 +243,23 @@ def train_with_minibatch(model, data, epochs, optimizer, criterion, writer, batc
     # Create data loader with neighborhood sampling
     train_idx = data.train_mask.nonzero(as_tuple=True)[0]
 
+    # dataloader is its own explicit RNG stream: a local generator controls
+    # only the shuffle order and never reads or mutates the global RNG used
+    # by dropout / model init / other clients.
+    _loader_kwargs = {}
+    if dataloader_seed is not None:
+        _generator = torch.Generator()
+        _generator.manual_seed(int(dataloader_seed))
+        _loader_kwargs["generator"] = _generator
+
     # Create a neighbor loader for node-level tasks
     train_loader = NeighborLoader(
         data,
         num_neighbors=num_neighbors,
         batch_size=batch_size,
         input_nodes=train_idx,
-        shuffle=True
+        shuffle=True,
+        **_loader_kwargs,
     )
 
     model.train()

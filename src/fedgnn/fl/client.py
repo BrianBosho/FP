@@ -10,6 +10,7 @@ from src.fedgnn.utils.memory import (
     clear_memory_for_diffusion, clear_memory_for_adjacency,
     log_memory_usage, memory_guard
 )
+from src.fedgnn.utils.rng import fork_global_rng
 
 # Configure batch sizes based on dataset size
 LARGE_DATASET_THRESHOLD = 100000  # Number of nodes threshold for large datasets
@@ -250,14 +251,26 @@ class FLClient:
         self.validation_losses = []
         self.client_id = client_id
 
-        # C5: experiment-level seed (opt-in).  None -> preserve legacy
+        # C5: explicit per-stream seeds (opt-in).  None -> preserve legacy
         # unseeded/42-hardcoded training behavior.  Duck-typed .get so this
         # works for both plain dicts and OmegaConf DictConfigs.
+        # `client_training_seed`/`dataloader_seed` are the explicit streams;
+        # `experiment_seed` remains a fallback for legacy, non-canonical
+        # configs that only set the generic seed.
         try:
-            _es = cfg.get("experiment_seed", None) if hasattr(cfg, "get") else None
-            self.experiment_seed = None if _es is None else int(_es)
+            _cts = cfg.get("client_training_seed", None) if hasattr(cfg, "get") else None
+            if _cts is None:
+                _cts = cfg.get("experiment_seed", None) if hasattr(cfg, "get") else None
+            self.client_training_seed = None if _cts is None else int(_cts)
         except (TypeError, ValueError):
-            self.experiment_seed = None
+            self.client_training_seed = None
+        try:
+            _dls = cfg.get("dataloader_seed", None) if hasattr(cfg, "get") else None
+            if _dls is None:
+                _dls = cfg.get("experiment_seed", None) if hasattr(cfg, "get") else None
+            self.dataloader_seed = None if _dls is None else int(_dls)
+        except (TypeError, ValueError):
+            self.dataloader_seed = None
 
     def _move_optimizer_state(self, device):
         """Move optimizer state tensors to the requested device."""
@@ -335,44 +348,57 @@ class FLClient:
         # Move model/state to device. In mini-batch mode, keep graph data on CPU.
         self._move_for_compute(self.target_device)
 
-        # C5: derive a per-client training seed if experiment_seed is set.
-        # None preserves legacy behavior (train() does nothing;
+        # C5: derive per-client training/dataloader seeds from their own
+        # explicit streams (fallback: legacy experiment_seed already resolved
+        # into client_training_seed/dataloader_seed in __init__). None
+        # preserves legacy behavior (train() does nothing;
         # train_with_minibatch() seeds 42 as it always did).
         client_seed = (
             None
-            if self.experiment_seed is None
-            else int(self.experiment_seed) + int(self.client_id)
+            if self.client_training_seed is None
+            else int(self.client_training_seed) + int(self.client_id)
+        )
+        dataloader_seed = (
+            None
+            if self.dataloader_seed is None
+            else int(self.dataloader_seed) + int(self.client_id)
         )
 
         try:
-            if self.use_minibatch:
-                loss, acc, loss_list, acc_list = train_with_minibatch(
-                    self.model,
-                    self.data,
-                    self.epochs,
-                    self.optimizer,
-                    self.criterion,
-                    self.writer,
-                    batch_size=self.batch_size,
-                    num_neighbors=self.num_neighbors,
-                    use_amp=self.use_amp,
-                    seed=client_seed,
-                    grad_clip_norm=self.grad_clip_norm,
-                )
-            else:
-                loss, acc, loss_list, acc_list, val_acc = train(
-                    self.model,
-                    self.data,
-                    self.epochs,
-                    self.optimizer,
-                    self.criterion,
-                    self.writer,
-                    use_amp=self.use_amp,
-                    seed=client_seed,
-                    grad_clip_norm=self.grad_clip_norm,
-                    struct_reg_lambda=self.struct_reg_lambda,
-                    struct_reg_warmup_rounds=self.struct_reg_warmup_rounds,
-                )
+            # Scope any global RNG reseeding done by train()/train_with_minibatch()
+            # (dropout, torch.nn.init, etc. have no local-generator escape hatch)
+            # to this client's training call only, so it cannot depend on -- or
+            # leak into -- draws made by other clients or other pipeline stages.
+            with fork_global_rng():
+                if self.use_minibatch:
+                    loss, acc, loss_list, acc_list = train_with_minibatch(
+                        self.model,
+                        self.data,
+                        self.epochs,
+                        self.optimizer,
+                        self.criterion,
+                        self.writer,
+                        batch_size=self.batch_size,
+                        num_neighbors=self.num_neighbors,
+                        use_amp=self.use_amp,
+                        seed=client_seed,
+                        grad_clip_norm=self.grad_clip_norm,
+                        dataloader_seed=dataloader_seed,
+                    )
+                else:
+                    loss, acc, loss_list, acc_list, val_acc = train(
+                        self.model,
+                        self.data,
+                        self.epochs,
+                        self.optimizer,
+                        self.criterion,
+                        self.writer,
+                        use_amp=self.use_amp,
+                        seed=client_seed,
+                        grad_clip_norm=self.grad_clip_norm,
+                        struct_reg_lambda=self.struct_reg_lambda,
+                        struct_reg_warmup_rounds=self.struct_reg_warmup_rounds,
+                    )
 
             for loss_item in loss_list:
                 self.training_losses.append(loss_item)
