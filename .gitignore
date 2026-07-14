@@ -177,3 +177,11 @@ experiments/legacy/propagator_eval/.tmp_runner_configs/
 # Misc root artifacts
 ############################
 experiment_runner_phase1.zip
+
+############################
+# Agent and tool workspace configs
+############################
+AGENTS.md
+CLAUDE.md
+TOOLS.md
+openclaw-workspace-state.json
