@@ -8,7 +8,7 @@ least ``--gpu-min-free-mb`` available.  A reserved device is held until that
 condition exits and is exposed through ``CUDA_VISIBLE_DEVICES``.
 
 W&B is opt-in at this boundary.  When ``--wandb-project`` is supplied, one
-W&B run is created *after* each subprocess finishes and receives the resolved
+W&B runs are uploaded after the training queue finishes and receive the resolved
 scalar config, per-round rows from ``metrics.csv``, and final scalar values
 from ``result.json``.  The core runner never imports W&B and remains usable
 without the package or network access.  Use ``--wandb-mode offline`` for a
@@ -453,6 +453,7 @@ def run_parallel_sweep(
         raise ValueError("runner command cannot be empty")
 
     queue: list[PendingCondition] = []
+    deferred_wandb: list[tuple[PendingCondition, int | None]] = []
     skipped = 0
     wandb_failures = 0
     for item in pending:
@@ -466,25 +467,14 @@ def run_parallel_sweep(
             entity=wandb_entity,
             mode=wandb_mode,
         ):
-            try:
-                log_wandb(
-                    item,
-                    return_code=0,
-                    project=wandb_project,
-                    entity=wandb_entity,
-                    mode=wandb_mode,
-                    group=wandb_group,
-                )
-                print(f"W&B REPAIRED {item.name}", flush=True)
-            except Exception as exc:
-                wandb_failures += 1
-                print(
-                    f"W&B repair failed for {item.name}: {exc}",
-                    file=sys.stderr,
-                    flush=True,
-                )
+            deferred_wandb.append((item, 0))
     if skipped:
         print(f"SKIP {skipped} matching successful condition(s)", flush=True)
+    if deferred_wandb:
+        print(
+            f"DEFER {len(deferred_wandb)} W&B repair(s) until training completes",
+            flush=True,
+        )
     active: list[ActiveCondition] = []
     reserved: set[str] = set()
     failures = 0
@@ -535,16 +525,7 @@ def run_parallel_sweep(
             else:
                 print(f"DONE {item.pending.name}", flush=True)
             if wandb_project:
-                try:
-                    log_wandb(item.pending, return_code=code, project=wandb_project, entity=wandb_entity, mode=wandb_mode, group=wandb_group)
-                except Exception as exc:
-                    # A successful training process is not a successful
-                    # online run when its requested observability upload
-                    # failed.  Preserve the completed local artifact, but
-                    # return a non-zero scheduler status so nohup callers and
-                    # CI do not mistake an unlogged panel for a complete one.
-                    wandb_failures += 1
-                    print(f"W&B logging failed for {item.pending.name}: {exc}", file=sys.stderr, flush=True)
+                deferred_wandb.append((item.pending, code))
         active = remaining
 
         if not launched and not completed:
@@ -558,6 +539,32 @@ def run_parallel_sweep(
 
     if stop_launching and queue:
         print(f"NOT RUN {len(queue)} condition(s) after failure", file=sys.stderr)
+
+    if wandb_project and deferred_wandb:
+        print(
+            f"TRAINING COMPLETE; uploading {len(deferred_wandb)} W&B run(s)",
+            flush=True,
+        )
+        for pending_item, return_code in deferred_wandb:
+            try:
+                log_wandb(
+                    pending_item,
+                    return_code=return_code,
+                    project=wandb_project,
+                    entity=wandb_entity,
+                    mode=wandb_mode,
+                    group=wandb_group,
+                )
+                print(f"W&B UPLOADED {pending_item.name}", flush=True)
+            except Exception as exc:
+                # Local results remain authoritative and will be retried by a
+                # resumed launcher, but the scheduler reports incomplete W&B.
+                wandb_failures += 1
+                print(
+                    f"W&B logging failed for {pending_item.name}: {exc}",
+                    file=sys.stderr,
+                    flush=True,
+                )
     return 1 if failures or wandb_failures else 0
 
 
