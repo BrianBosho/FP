@@ -54,7 +54,6 @@ COMMON_FROZEN_SETTINGS = {
     "feature_prop_device": "cuda",
     "client_num_gpus": 0.1,
     "ray_num_gpus": 1,
-    "keep_data_on_gpu": False,
 }
 
 DATASET_SETTINGS = {
@@ -150,6 +149,12 @@ def validate_config(path: str | Path) -> dict[str, Any]:
             raise ValueError(
                 f"{source}: {dataset} must use max_concurrent_clients={expected_clients}; "
                 f"got {item.get('max_concurrent_clients')!r}"
+            )
+        expected_gpu_residency = dataset != "ogbn-arxiv"
+        if bool(item.get("keep_data_on_gpu")) != expected_gpu_residency:
+            raise ValueError(
+                f"{source}: {dataset} must use keep_data_on_gpu="
+                f"{expected_gpu_residency}; got {item.get('keep_data_on_gpu')!r}"
             )
         arch = item.get("model_architecture") or {}
         expected_arch = (

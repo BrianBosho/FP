@@ -35,7 +35,7 @@ max_concurrent_clients: 10
 client_num_gpus: 0.1
 ray_num_gpus: 1
 ray_object_store_memory_bytes: 4294967296
-keep_data_on_gpu: false
+keep_data_on_gpu: true
 fuse_train_get_params: true
 require_all_clients: true
 optimizer_state_policy: per_round_reset
