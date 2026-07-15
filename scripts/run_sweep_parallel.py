@@ -9,9 +9,10 @@ condition exits and is exposed through ``CUDA_VISIBLE_DEVICES``.
 
 W&B is opt-in at this boundary.  When ``--wandb-project`` is supplied, each
 condition is uploaded immediately after it exits (success or failure) and
-receives the resolved scalar config, per-round rows from ``metrics.csv``, and
-final scalar values from ``result.json``.  The core runner never imports W&B
-and remains usable without the package or network access.  Use
+receives the resolved scalar config, explicitly named aggregate metric series,
+a table of per-client records, and the complete local result bundle as a W&B
+artifact.  The core runner never imports W&B and remains usable without the
+package or network access.  Use
 ``--wandb-mode offline`` for a local W&B log that can be synced later.
 
 Examples::
@@ -43,6 +44,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import signal
 import subprocess
 import sys
 import time
@@ -83,6 +85,27 @@ class ActiveCondition:
     stdout_handle: Any
     stderr_handle: Any
     gpu_index: str | None
+
+
+def _stop_active_conditions(active: Sequence[ActiveCondition]) -> None:
+    """Terminate child conditions so stopping the scheduler leaves no orphans."""
+
+    running = [item for item in active if item.process.poll() is None]
+    for item in running:
+        item.process.terminate()
+    deadline = time.monotonic() + 10.0
+    for item in running:
+        remaining = max(0.0, deadline - time.monotonic())
+        try:
+            item.process.wait(timeout=remaining)
+        except subprocess.TimeoutExpired:
+            item.process.kill()
+            item.process.wait()
+    for item in active:
+        if not item.stdout_handle.closed:
+            item.stdout_handle.close()
+        if not item.stderr_handle.closed:
+            item.stderr_handle.close()
 
 
 def parse_gpu_query(output: str) -> list[GPUState]:
@@ -194,6 +217,22 @@ def _numeric(value: Any) -> Any:
         return value
 
 
+_WANDB_METRIC_NAMES = {
+    "validation_loss": "global_full/validation_loss",
+    "validation_accuracy": "global_full/validation_accuracy",
+    "client_macro_validation_loss": "server_on_clients/macro_validation_loss",
+    "client_macro_validation_accuracy": "server_on_clients/macro_validation_accuracy",
+    "client_micro_validation_loss": "server_on_clients/micro_validation_loss",
+    "client_micro_validation_accuracy": "server_on_clients/micro_validation_accuracy",
+}
+
+
+def _wandb_metric_name(name: str) -> str:
+    """Give evaluation surfaces explicit W&B names; preserve other metrics."""
+
+    return _WANDB_METRIC_NAMES.get(name, name)
+
+
 def _flatten_scalars(value: Any, prefix: str = "", limit: int = 3) -> dict[str, Any]:
     """Flatten small nested result mappings for W&B summary fields."""
 
@@ -293,6 +332,7 @@ def log_wandb(
     result_path = pending.run_dir / "result.json"
     config_path = pending.run_dir / "config.yaml"
     metrics_path = pending.run_dir / "metrics.csv"
+    client_metrics_path = pending.run_dir / "client_metrics.csv"
     try:
         result = json.loads(result_path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError):
@@ -322,7 +362,11 @@ def log_wandb(
         if metrics_path.exists():
             with metrics_path.open(newline="", encoding="utf-8") as handle:
                 for row in csv.DictReader(handle):
-                    payload = {key: _numeric(value) for key, value in row.items() if key != "round"}
+                    payload = {
+                        _wandb_metric_name(key): _numeric(value)
+                        for key, value in row.items()
+                        if key != "round"
+                    }
                     step = row.get("round")
                     try:
                         step_value = int(step) if step is not None else None
@@ -334,11 +378,41 @@ def log_wandb(
                         wandb.log(payload)
                     else:
                         wandb.log(payload, step=step_value)
+        if client_metrics_path.exists():
+            with client_metrics_path.open(newline="", encoding="utf-8") as handle:
+                reader = csv.DictReader(handle)
+                columns = reader.fieldnames or []
+                if columns:
+                    table = wandb.Table(columns=columns)
+                    for row in reader:
+                        table.add_data(*(_numeric(row.get(column)) for column in columns))
+                    wandb.log({"server_on_clients/records": table})
         summary = _flatten_scalars(result)
         summary["scheduler/status"] = result.get("status") if isinstance(result, Mapping) else "unknown"
         summary["scheduler/return_code"] = return_code
         summary["scheduler/output_dir"] = str(pending.run_dir.resolve())
         run.summary.update(summary)
+
+        artifact = wandb.Artifact(
+            name=f"fedprop-result-{_wandb_run_id(pending, project)}",
+            type="experiment-result",
+            metadata={
+                "status": result.get("status") if isinstance(result, Mapping) else "unknown",
+                "study": pending.study,
+                "condition": pending.name,
+            },
+        )
+        for path in (
+            config_path,
+            metrics_path,
+            client_metrics_path,
+            pending.run_dir / "checkpoint.json",
+            pending.run_dir / "checkpoint.pt",
+            result_path,
+        ):
+            if path.exists():
+                artifact.add_file(str(path), name=path.name)
+        run.log_artifact(artifact)
     finally:
         run.finish()
     _write_wandb_marker(
@@ -372,6 +446,35 @@ def _build_pending(
     return pending
 
 
+_GENERATED_CONDITION_FILES = (
+    "config.yaml",
+    "metrics.csv",
+    "client_metrics.csv",
+    "checkpoint.pt",
+    "checkpoint.json",
+    "result.json",
+    "wandb_upload.json",
+    "process.stdout.log",
+    "process.stderr.log",
+)
+
+
+def _archive_previous_attempt(run_dir: Path) -> Path | None:
+    """Move stale generated files aside before retrying an incomplete run."""
+
+    existing = [run_dir / name for name in _GENERATED_CONDITION_FILES if (run_dir / name).exists()]
+    if not existing:
+        return None
+    timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
+    archive = run_dir / "attempt_history" / timestamp
+    archive.mkdir(parents=True, exist_ok=False)
+    for path in existing:
+        # The suffix prevents archived result.json files from being counted by
+        # recursive store validators while preserving the exact prior bytes.
+        path.replace(archive / f"{path.name}.previous")
+    return archive
+
+
 def _start_condition(
     pending: PendingCondition,
     *,
@@ -380,6 +483,7 @@ def _start_condition(
 ) -> ActiveCondition:
     _write_scalar_config(pending.scalar_path, pending.config)
     pending.run_dir.mkdir(parents=True, exist_ok=True)
+    _archive_previous_attempt(pending.run_dir)
     stdout_handle = (pending.run_dir / "process.stdout.log").open("w", encoding="utf-8")
     stderr_handle = (pending.run_dir / "process.stderr.log").open("w", encoding="utf-8")
     command = list(command_prefix) + [
@@ -498,80 +602,87 @@ def run_parallel_sweep(
     failures = 0
     stop_launching = False
 
-    while queue or active:
-        launched = False
-        while queue and len(active) < max_workers and not stop_launching:
-            # Scan the queue so an unavailable GPU condition does not block
-            # unrelated CPU conditions that can use an open worker slot.
-            states = query_gpus() if any(needs_gpu(item.config) for item in queue) else []
-            selected_index: int | None = None
-            gpu_index: str | None = None
-            for index, candidate in enumerate(queue):
-                candidate_gpu = choose_gpu(
-                    candidate.config, states, occupancy, gpu_min_free_mb, gpu_max_concurrent
+    try:
+        while queue or active:
+            launched = False
+            while queue and len(active) < max_workers and not stop_launching:
+                # Scan the queue so an unavailable GPU condition does not block
+                # unrelated CPU conditions that can use an open worker slot.
+                states = query_gpus() if any(needs_gpu(item.config) for item in queue) else []
+                selected_index: int | None = None
+                gpu_index: str | None = None
+                for index, candidate in enumerate(queue):
+                    candidate_gpu = choose_gpu(
+                        candidate.config, states, occupancy, gpu_min_free_mb, gpu_max_concurrent
+                    )
+                    if needs_gpu(candidate.config) and candidate_gpu is None:
+                        continue
+                    selected_index = index
+                    gpu_index = candidate_gpu
+                    break
+                if selected_index is None:
+                    break
+                candidate = queue.pop(selected_index)
+                active_item = _start_condition(candidate, command_prefix=command_prefix, gpu_index=gpu_index)
+                active.append(active_item)
+                if gpu_index is not None:
+                    occupancy[gpu_index] = occupancy.get(gpu_index, 0) + 1
+                print(
+                    f"RUN  {candidate.name} ({candidate.index + 1}/{len(pending)}) "
+                    f"gpu={gpu_index or 'none'}",
+                    flush=True,
                 )
-                if needs_gpu(candidate.config) and candidate_gpu is None:
+                launched = True
+
+            completed: list[ActiveCondition] = []
+            remaining: list[ActiveCondition] = []
+            for item in active:
+                code = item.process.poll()
+                if code is None:
+                    remaining.append(item)
                     continue
-                selected_index = index
-                gpu_index = candidate_gpu
-                break
-            if selected_index is None:
-                break
-            candidate = queue.pop(selected_index)
-            active_item = _start_condition(candidate, command_prefix=command_prefix, gpu_index=gpu_index)
-            active.append(active_item)
-            if gpu_index is not None:
-                occupancy[gpu_index] = occupancy.get(gpu_index, 0) + 1
-            print(f"RUN  {candidate.name} ({candidate.index + 1}/{len(pending)}) gpu={gpu_index or 'none'}", flush=True)
-            launched = True
+                item.stdout_handle.close()
+                item.stderr_handle.close()
+                if item.gpu_index is not None:
+                    occupancy[item.gpu_index] = max(0, occupancy.get(item.gpu_index, 1) - 1)
+                completed.append(item)
+                if code:
+                    failures += 1
+                    print(f"FAIL {item.pending.name} (exit {code})", file=sys.stderr, flush=True)
+                    if not keep_going:
+                        stop_launching = True
+                else:
+                    print(f"DONE {item.pending.name}", flush=True)
+                if wandb_project:
+                    try:
+                        log_wandb(
+                            item.pending,
+                            return_code=code,
+                            project=wandb_project,
+                            entity=wandb_entity,
+                            mode=wandb_mode,
+                            group=wandb_group,
+                        )
+                        print(f"W&B UPLOADED {item.pending.name}", flush=True)
+                    except Exception as exc:
+                        wandb_failures += 1
+                        print(
+                            f"W&B logging failed for {item.pending.name}: {exc}",
+                            file=sys.stderr,
+                            flush=True,
+                        )
+            active = remaining
 
-        completed: list[ActiveCondition] = []
-        remaining: list[ActiveCondition] = []
-        for item in active:
-            code = item.process.poll()
-            if code is None:
-                remaining.append(item)
-                continue
-            item.stdout_handle.close()
-            item.stderr_handle.close()
-            if item.gpu_index is not None:
-                occupancy[item.gpu_index] = max(0, occupancy.get(item.gpu_index, 1) - 1)
-            completed.append(item)
-            if code:
-                failures += 1
-                print(f"FAIL {item.pending.name} (exit {code})", file=sys.stderr, flush=True)
-                if not keep_going:
-                    stop_launching = True
-            else:
-                print(f"DONE {item.pending.name}", flush=True)
-            if wandb_project:
-                try:
-                    log_wandb(
-                        item.pending,
-                        return_code=code,
-                        project=wandb_project,
-                        entity=wandb_entity,
-                        mode=wandb_mode,
-                        group=wandb_group,
-                    )
-                    print(f"W&B UPLOADED {item.pending.name}", flush=True)
-                except Exception as exc:
-                    wandb_failures += 1
-                    print(
-                        f"W&B logging failed for {item.pending.name}: {exc}",
-                        file=sys.stderr,
-                        flush=True,
-                    )
-        active = remaining
-
-        if not launched and not completed:
-            if not active and queue and stop_launching:
-                break
-            # This also covers an all-GPU queue while every device is below
-            # the free-memory threshold.  Avoid a tight polling loop that
-            # would itself waste CPU while waiting for a device.
-            if queue:
-                time.sleep(poll_seconds)
+            if not launched and not completed:
+                if not active and queue and stop_launching:
+                    break
+                # This also covers an all-GPU queue while every device is below
+                # the free-memory threshold.  Avoid a tight polling loop that
+                # would itself waste CPU while waiting for a device.
+                if queue:
+                    time.sleep(poll_seconds)
+    finally:
+        _stop_active_conditions(active)
 
     if stop_launching and queue:
         print(f"NOT RUN {len(queue)} condition(s) after failure", file=sys.stderr)
@@ -612,22 +723,38 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.wandb_project and args.wandb_mode == "disabled":
         parser.error("--wandb-project cannot be combined with --wandb-mode disabled")
-    return run_parallel_sweep(
-        args.config,
-        args.output,
-        command=args.runner_command,
-        dry_run=not args.run,
-        resume=not args.no_resume,
-        keep_going=args.keep_going,
-        max_workers=args.max_workers,
-        gpu_min_free_mb=args.gpu_min_free_mb,
-        gpu_max_concurrent=args.gpu_max_concurrent,
-        poll_seconds=args.poll_seconds,
-        wandb_project=args.wandb_project,
-        wandb_entity=args.wandb_entity,
-        wandb_mode=args.wandb_mode,
-        wandb_group=args.wandb_group,
-    )
+    previous_handlers = {
+        signum: signal.getsignal(signum) for signum in (signal.SIGINT, signal.SIGTERM)
+    }
+
+    def _interrupt(_signum: int, _frame: Any) -> None:
+        raise KeyboardInterrupt
+
+    for signum in previous_handlers:
+        signal.signal(signum, _interrupt)
+    try:
+        return run_parallel_sweep(
+            args.config,
+            args.output,
+            command=args.runner_command,
+            dry_run=not args.run,
+            resume=not args.no_resume,
+            keep_going=args.keep_going,
+            max_workers=args.max_workers,
+            gpu_min_free_mb=args.gpu_min_free_mb,
+            gpu_max_concurrent=args.gpu_max_concurrent,
+            poll_seconds=args.poll_seconds,
+            wandb_project=args.wandb_project,
+            wandb_entity=args.wandb_entity,
+            wandb_mode=args.wandb_mode,
+            wandb_group=args.wandb_group,
+        )
+    except KeyboardInterrupt:
+        print("Interrupted; active condition processes were stopped", file=sys.stderr, flush=True)
+        return 130
+    finally:
+        for signum, handler in previous_handlers.items():
+            signal.signal(signum, handler)
 
 
 if __name__ == "__main__":

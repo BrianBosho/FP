@@ -10,6 +10,7 @@ fulltraining_flag: false
 aggregation: fedavg_weighted
 evaluation_checkpoint: best_validation
 checkpoint_metric: validation_loss
+checkpoint_surface: client_macro
 
 num_rounds: 400
 early_stopping_patience: 30

@@ -42,6 +42,7 @@ _KNOWN_TOP_LEVEL_KEYS: frozenset[str] = frozenset({
     "shard_cache_dir",
     # Evaluation
     "global_eval_uses_fp", "global_eval_pe_mode", "evaluation_checkpoint",
+    "checkpoint_surface",
     # Partition
     "partition_label_policy",
     # WandB

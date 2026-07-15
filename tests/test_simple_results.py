@@ -9,7 +9,9 @@ import pytest
 from src.fedgnn.simple_results import (
     ExperimentOutput,
     OutputValidationError,
+    append_client_metrics,
     append_metrics,
+    write_checkpoint,
     write_failure,
     write_result,
 )
@@ -36,6 +38,39 @@ def test_metrics_schema_is_fixed_after_first_row(tmp_path):
     with pytest.raises(OutputValidationError, match="schema changed"):
         append_metrics(tmp_path, {"round": 2, "accuracy": 0.7})
     assert (tmp_path / "metrics.csv").read_text().count("\n") == 2
+
+
+def test_client_metrics_are_written_long_form(tmp_path):
+    row = {
+        "client_id": 3,
+        "round": 7,
+        "model_surface": "aggregated_global_post_fedavg",
+        "split": "validation",
+        "loss": 0.4,
+        "accuracy": 0.8,
+        "n_samples": 12,
+    }
+    path = append_client_metrics(tmp_path, row)
+    append_client_metrics(tmp_path, {**row, "client_id": 4})
+    with path.open(newline="", encoding="utf-8") as handle:
+        records = list(csv.DictReader(handle))
+    assert len(records) == 2
+    assert records[0]["model_surface"] == "aggregated_global_post_fedavg"
+    with pytest.raises(OutputValidationError, match="exactly"):
+        append_client_metrics(tmp_path, {**row, "extra": 1})
+
+
+def test_checkpoint_and_metadata_are_written_atomically(tmp_path):
+    payload = b"mock-torch-checkpoint"
+    metadata = {
+        "selected_round": 9,
+        "checkpoint_metric": "validation_loss",
+        "checkpoint_surface": "client_macro",
+    }
+    weights_path, metadata_path = write_checkpoint(tmp_path, payload, metadata)
+    assert weights_path.read_bytes() == payload
+    assert json.loads(metadata_path.read_text()) == metadata
+    assert list(tmp_path.glob(".checkpoint.*.tmp")) == []
 
 
 def test_result_replace_is_atomic_and_cleans_temporary_file(tmp_path, monkeypatch):

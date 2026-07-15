@@ -158,6 +158,16 @@ def test_early_stopping_patience_is_explicit_and_positive():
         )
 
 
+def test_checkpoint_surface_is_explicit_and_strict():
+    base = {"dataset": "Cora", "method": "zero_hop_owned_only"}
+    assert _resolve_config(base)["checkpoint_surface"] == "global_full_graph"
+    assert _resolve_config({**base, "checkpoint_surface": "client_macro"})[
+        "checkpoint_surface"
+    ] == "client_macro"
+    with pytest.raises(ValueError, match="checkpoint_surface"):
+        _resolve_config({**base, "checkpoint_surface": "local_client"})
+
+
 def test_multi_client_execution_defaults_to_concurrent_ray_and_is_explicit():
     resolved = _resolve_config(
         {

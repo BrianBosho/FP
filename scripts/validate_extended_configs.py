@@ -33,6 +33,7 @@ REQUIRED_PROTOCOL = {
     "aggregation": "fedavg_weighted",
     "evaluation_checkpoint": "best_validation",
     "checkpoint_metric": "validation_loss",
+    "checkpoint_surface": "client_macro",
     "client_execution": "ray",
     "require_all_clients": True,
     "optimizer_state_policy": "per_round_reset",

@@ -15,12 +15,12 @@ esac
 
 PYTHON_BIN="${PYTHON_BIN:-/home/bosho/.conda/envs/fedgnn/bin/python}"
 [[ -x "$PYTHON_BIN" ]] || PYTHON_BIN="$(command -v python)"
-STORE_ROOT="${STORE_ROOT:-/home/bosho/lab/experiment_store/fedprop/l2_gcn_gat}"
-WANDB_PROJECT="${WANDB_PROJECT:-fedprop-tmlr-extended}"
+STORE_ROOT="${STORE_ROOT:-/home/bosho/lab/experiment_store/fedprop/l2_gcn_gat_client_macro_v1}"
+WANDB_PROJECT="${WANDB_PROJECT:-fedprop-tmlr-l2-gat-client-macro-v1}"
 WANDB_ENTITY="${WANDB_ENTITY:-bosho}"
 WANDB_MODE="${WANDB_MODE:-online}"
 WANDB_UPLOAD="${WANDB_UPLOAD:-1}"
-GPU_MIN_FREE_MB="${GPU_MIN_FREE_MB:-8192}"
+GPU_MIN_FREE_MB="${GPU_MIN_FREE_MB:-32768}"
 GPU_MAX_CONCURRENT="${GPU_MAX_CONCURRENT:-1}"
 MAX_WORKERS="${MAX_WORKERS:-1}"
 POLL_SECONDS="${POLL_SECONDS:-30}"
@@ -28,6 +28,7 @@ MONITOR_INTERVAL="${MONITOR_INTERVAL:-5}"
 MONITOR_GPU="${MONITOR_GPU:-1}"
 REQUIRE_SMOKE="${REQUIRE_SMOKE:-1}"
 PREFLIGHT_ONLY="${PREFLIGHT_ONLY:-0}"
+ALLOW_DIRTY="${ALLOW_DIRTY:-0}"
 
 GCN_CONFIGS=(
   configs/extended/l2_gcn_cora.yaml
@@ -53,6 +54,18 @@ echo "python=$PYTHON_BIN"
 echo "store=$STORE_ROOT"
 echo "max_workers=$MAX_WORKERS gpu_max_concurrent=$GPU_MAX_CONCURRENT gpu_min_free_mb=$GPU_MIN_FREE_MB"
 echo "wandb_upload=$WANDB_UPLOAD wandb_mode=$WANDB_MODE"
+echo "checkpoint_surface=client_macro checkpoint_metric=validation_loss"
+
+mkdir -p "$STORE_ROOT"
+if [[ "$ALLOW_DIRTY" != "1" ]]; then
+  if ! git diff --quiet || ! git diff --cached --quiet || [[ -n "$(git ls-files --others --exclude-standard)" ]]; then
+    echo "ERROR: worktree is dirty; commit the launch state or set ALLOW_DIRTY=1 deliberately" >&2
+    git status --short >&2
+    exit 2
+  fi
+fi
+git rev-parse HEAD >"$STORE_ROOT/launch_commit.txt"
+git status --porcelain=v1 >"$STORE_ROOT/launch_git_status.txt"
 
 "$PYTHON_BIN" - <<'PY'
 import torch
@@ -135,11 +148,11 @@ run_sweep() {
 start_monitor
 
 if [[ "$MODE" == "smoke" || "$MODE" == "all" ]]; then
-  run_sweep "L=2 GCN six-method smoke" "$SMOKE_GCN_ROOT" 6 "$SMOKE_GCN_ROOT/.smoke_passed.json" "l2-gcn-smoke" "$SMOKE_GCN_CONFIG"
+  run_sweep "L=2 GCN six-method smoke" "$SMOKE_GCN_ROOT" 6 "$SMOKE_GCN_ROOT/.smoke_passed.json" "l2-gcn-client-macro-v1-smoke" "$SMOKE_GCN_CONFIG"
   "$PYTHON_BIN" scripts/check_smoke_results.py \
     --output "$SMOKE_GCN_ROOT" --expected-count 6 --marker "$SMOKE_GCN_ROOT/.smoke_passed.json"
 
-  run_sweep "L=2 GAT six-method smoke" "$SMOKE_GAT_ROOT" 6 "$SMOKE_GAT_ROOT/.smoke_passed.json" "gat-l2-smoke" "$SMOKE_GAT_CONFIG"
+  run_sweep "L=2 GAT six-method smoke" "$SMOKE_GAT_ROOT" 6 "$SMOKE_GAT_ROOT/.smoke_passed.json" "gat-l2-client-macro-v1-smoke" "$SMOKE_GAT_CONFIG"
   "$PYTHON_BIN" scripts/check_smoke_results.py \
     --output "$SMOKE_GAT_ROOT" --expected-count 6 --marker "$SMOKE_GAT_ROOT/.smoke_passed.json"
 fi
@@ -149,8 +162,8 @@ if [[ "$MODE" == "full" || "$MODE" == "all" ]]; then
     [[ -f "$SMOKE_GCN_ROOT/.smoke_passed.json" ]] || { echo "ERROR: GCN smoke marker missing; run '$0 smoke' first" >&2; exit 4; }
     [[ -f "$SMOKE_GAT_ROOT/.smoke_passed.json" ]] || { echo "ERROR: GAT smoke marker missing; run '$0 smoke' first" >&2; exit 4; }
   fi
-  run_sweep "L=2 GCN full panel" "$STORE_ROOT/l2_gcn" 480 "$STORE_ROOT/l2_gcn/.complete.json" "l2-gcn-full" "${GCN_CONFIGS[@]}"
-  run_sweep "L=2 GAT full panel" "$STORE_ROOT/gat_l2" 420 "$STORE_ROOT/gat_l2/.complete.json" "gat-l2-full" "${GAT_CONFIGS[@]}"
+  run_sweep "L=2 GCN full panel" "$STORE_ROOT/l2_gcn" 480 "$STORE_ROOT/l2_gcn/.complete.json" "l2-gcn-client-macro-v1" "${GCN_CONFIGS[@]}"
+  run_sweep "L=2 GAT full panel" "$STORE_ROOT/gat_l2" 420 "$STORE_ROOT/gat_l2/.complete.json" "gat-l2-client-macro-v1" "${GAT_CONFIGS[@]}"
 fi
 
 if [[ "$WANDB_UPLOAD" == "1" ]]; then

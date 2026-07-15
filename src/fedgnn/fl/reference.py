@@ -13,6 +13,7 @@ the best validation checkpoint when requested.
 from __future__ import annotations
 
 from copy import deepcopy
+import math
 from numbers import Integral
 import time
 from typing import Any, Mapping, Sequence
@@ -132,6 +133,124 @@ def _masked_metrics(model: torch.nn.Module, data: Any, mask_name: str) -> tuple[
     return float(loss.detach().cpu()), float(accuracy.detach().cpu())
 
 
+def _metric_record(
+    *,
+    client_id: int,
+    round_index: int,
+    model_surface: str,
+    split: str,
+    loss: float,
+    accuracy: float,
+    n_samples: int,
+) -> dict[str, Any]:
+    """Return one explicit, JSON-friendly client evaluation record."""
+
+    def finite_or_none(value: float) -> float | None:
+        value = float(value)
+        return value if math.isfinite(value) else None
+
+    return {
+        "client_id": int(client_id),
+        "round": int(round_index),
+        "model_surface": str(model_surface),
+        "split": str(split),
+        "loss": finite_or_none(loss),
+        "accuracy": finite_or_none(accuracy),
+        "n_samples": int(n_samples),
+    }
+
+
+def _evaluate_clients(
+    model: torch.nn.Module,
+    clients: Sequence[Any],
+    *,
+    mask_name: str,
+    round_index: int,
+    model_surface: str,
+) -> list[dict[str, Any]]:
+    """Evaluate one model on each client graph without pooling clients."""
+    split = {"val_mask": "validation", "test_mask": "test"}.get(
+        mask_name, mask_name.removesuffix("_mask")
+    )
+    records: list[dict[str, Any]] = []
+    for client_id, data in enumerate(clients):
+        mask = getattr(data, mask_name, None)
+        n_samples = 0 if mask is None else int(mask.sum())
+        loss, accuracy = _masked_metrics(model, data, mask_name)
+        records.append(
+            _metric_record(
+                client_id=client_id,
+                round_index=round_index,
+                model_surface=model_surface,
+                split=split,
+                loss=loss,
+                accuracy=accuracy,
+                n_samples=n_samples,
+            )
+        )
+    return records
+
+
+def _summarize_client_records(records: Sequence[Mapping[str, Any]]) -> dict[str, float | None]:
+    """Compute equal-client macro and sample-weighted micro diagnostics."""
+    nonempty = [row for row in records if row.get("n_samples", 0) and row.get("loss") is not None]
+    if not nonempty:
+        return {
+            "client_macro_loss": None,
+            "client_macro_accuracy": None,
+            "client_micro_loss": None,
+            "client_micro_accuracy": None,
+        }
+    total = sum(int(row["n_samples"]) for row in nonempty)
+    return {
+        "client_macro_loss": sum(float(row["loss"]) for row in nonempty) / len(nonempty),
+        "client_macro_accuracy": sum(float(row["accuracy"]) for row in nonempty) / len(nonempty),
+        "client_micro_loss": sum(float(row["loss"]) * int(row["n_samples"]) for row in nonempty) / total,
+        "client_micro_accuracy": sum(float(row["accuracy"]) * int(row["n_samples"]) for row in nonempty) / total,
+    }
+
+
+def _require_complete_client_records(
+    records: Sequence[Mapping[str, Any]],
+    *,
+    num_clients: int,
+    context: str,
+) -> None:
+    """Fail when a client-macro surface is incomplete or non-finite."""
+
+    expected_ids = set(range(num_clients))
+    observed_ids = [int(row["client_id"]) for row in records]
+    if len(records) != num_clients or set(observed_ids) != expected_ids:
+        raise RuntimeError(
+            f"{context}: expected exactly one record for clients "
+            f"{sorted(expected_ids)}, got {observed_ids}"
+        )
+    invalid = [
+        int(row["client_id"])
+        for row in records
+        if int(row.get("n_samples") or 0) <= 0
+        or row.get("loss") is None
+        or row.get("accuracy") is None
+    ]
+    if invalid:
+        raise RuntimeError(
+            f"{context}: client metrics are empty or non-finite for clients {invalid}"
+        )
+
+
+def _add_client_losses(
+    summary: dict[str, Any], records: Sequence[Mapping[str, Any]]
+) -> dict[str, Any]:
+    """Attach per-client and aggregate losses to classification summaries."""
+    by_client = {int(row["client_id"]): row.get("loss") for row in records}
+    for row in summary.get("per_client_metrics", []):
+        row["loss"] = by_client.get(int(row["client_id"]))
+    aggregates = _summarize_client_records(records)
+    summary["client_macro_loss"] = aggregates["client_macro_loss"]
+    summary["client_micro_loss"] = aggregates["client_micro_loss"]
+    return summary
+
+
 def _prediction_pair(model: torch.nn.Module, data: Any, mask_name: str):
     """Return CPU labels/predictions for one evaluation surface."""
     mask = getattr(data, mask_name, None)
@@ -224,6 +343,7 @@ def run_reference(
     dataset_name: str = "Cora",
     model_type: str | None = None,
     device: str | torch.device = "cpu",
+    capture_checkpoint: bool = False,
 ) -> dict[str, Any]:
     """Run a deterministic, sequential FedAvg experiment in one process.
 
@@ -248,6 +368,11 @@ def run_reference(
     if checkpoint_metric not in {"validation_accuracy", "validation_loss"}:
         raise ValueError(
             "checkpoint_metric must be 'validation_accuracy' or 'validation_loss'"
+        )
+    checkpoint_surface = str(config.get("checkpoint_surface", "global_full_graph"))
+    if checkpoint_surface not in {"global_full_graph", "client_macro"}:
+        raise ValueError(
+            "checkpoint_surface must be 'global_full_graph' or 'client_macro'"
         )
     patience_value = config.get("early_stopping_patience")
     if patience_value is None:
@@ -278,6 +403,7 @@ def run_reference(
     initial_model_hash = model_state_hash(global_model)
 
     rounds_metrics: list[dict[str, Any]] = []
+    client_records: list[dict[str, Any]] = []
     best_state: dict[str, torch.Tensor] | None = None
     best_accuracy = float("-inf")
     best_metric = float("inf") if checkpoint_metric == "validation_loss" else float("-inf")
@@ -301,6 +427,18 @@ def run_reference(
             local_models.append(local)
             client_metrics.append(metrics)
             sample_counts.append(int(metrics["train_samples"]))
+            val_mask = getattr(data, "val_mask", None)
+            client_records.append(
+                _metric_record(
+                    client_id=client_index,
+                    round_index=round_index,
+                    model_surface="local_post_train",
+                    split="validation",
+                    loss=float(metrics["validation_loss"]),
+                    accuracy=float(metrics["validation_accuracy"]),
+                    n_samples=0 if val_mask is None else int(val_mask.sum()),
+                )
+            )
 
         if aggregation == "fedavg_weighted" and sum(sample_counts) > 0:
             total = float(sum(sample_counts))
@@ -311,17 +449,45 @@ def run_reference(
         training_seconds += time.perf_counter() - training_started
         evaluation_started = time.perf_counter()
         val_loss, val_accuracy = _masked_metrics(global_model, full, "val_mask")
-        _, test_accuracy = _masked_metrics(global_model, full, "test_mask")
+        aggregated_client_records = _evaluate_clients(
+            global_model,
+            clients,
+            mask_name="val_mask",
+            round_index=round_index,
+            model_surface="aggregated_global_post_fedavg",
+        )
+        _require_complete_client_records(
+            aggregated_client_records,
+            num_clients=len(clients),
+            context=f"round {round_index} aggregated validation",
+        )
+        client_records.extend(aggregated_client_records)
+        client_summary = _summarize_client_records(aggregated_client_records)
         evaluation_seconds += time.perf_counter() - evaluation_started
         round_metrics = {
             "round": round_index,
             "validation_loss": val_loss,
             "validation_accuracy": val_accuracy,
-            "test_accuracy": test_accuracy,
+            "client_macro_validation_loss": client_summary["client_macro_loss"],
+            "client_macro_validation_accuracy": client_summary["client_macro_accuracy"],
+            "client_micro_validation_loss": client_summary["client_micro_loss"],
+            "client_micro_validation_accuracy": client_summary["client_micro_accuracy"],
+            "client_validation_loss": [m["validation_loss"] for m in client_metrics],
             "client_validation_accuracy": [m["validation_accuracy"] for m in client_metrics],
             "client_train_samples": sample_counts,
         }
-        candidate_metric = val_loss if checkpoint_metric == "validation_loss" else val_accuracy
+        if checkpoint_surface == "client_macro":
+            candidate_metric = (
+                client_summary["client_macro_loss"]
+                if checkpoint_metric == "validation_loss"
+                else client_summary["client_macro_accuracy"]
+            )
+        else:
+            candidate_metric = val_loss if checkpoint_metric == "validation_loss" else val_accuracy
+        if candidate_metric is None:
+            raise ValueError(
+                f"checkpoint metric is undefined on {checkpoint_surface} validation surface"
+            )
         is_better = (
             candidate_metric < best_metric
             if checkpoint_metric == "validation_loss"
@@ -329,7 +495,11 @@ def run_reference(
         )
         if is_better:
             best_metric = candidate_metric
-            best_accuracy = val_accuracy
+            best_accuracy = (
+                float(client_summary["client_macro_accuracy"])
+                if checkpoint_surface == "client_macro"
+                else val_accuracy
+            )
             best_round = round_index
             best_state = {name: value.detach().cpu().clone() for name, value in global_model.state_dict().items()}
             rounds_without_improvement = 0
@@ -357,6 +527,17 @@ def run_reference(
         index: _prediction_pair(global_model, data, "test_mask")
         for index, data in enumerate(clients)
     }
+    final_client_records = _evaluate_clients(
+        global_model,
+        clients,
+        mask_name="test_mask",
+        round_index=best_round if checkpoint == "best_validation" else rounds_executed,
+        model_surface="selected_global_checkpoint",
+    )
+    client_records.extend(final_client_records)
+    client_test_summary = _add_client_losses(
+        summarize_client_predictions(client_predictions), final_client_records
+    )
     evaluation_seconds += time.perf_counter() - evaluation_started
     metadata = collect_reproducibility_metadata(
         config=config,
@@ -375,8 +556,9 @@ def run_reference(
         "rounds_executed": rounds_executed,
         "early_stopping_patience": early_stopping_patience,
         "stopped_early": stopped_early,
+        "checkpoint_surface": checkpoint_surface,
     })
-    return {
+    result = {
         "model_type": chosen_model_type,
         "dataset": dataset_name,
         "num_clients": len(clients),
@@ -389,6 +571,7 @@ def run_reference(
         "aggregation": aggregation,
         "evaluation_checkpoint": checkpoint,
         "checkpoint_metric": checkpoint_metric,
+        "checkpoint_surface": checkpoint_surface,
         "best_round": best_round if checkpoint == "best_validation" else rounds_executed,
         "best_validation_accuracy": best_accuracy,
         "validation_loss": final_val_loss,
@@ -398,10 +581,30 @@ def run_reference(
         "metadata": metadata,
         "evaluation": {
             "global_test": compute_classification_metrics(global_true, global_pred),
-            "client_test": summarize_client_predictions(client_predictions),
+            "client_test": client_test_summary,
         },
         "rounds": rounds_metrics,
+        "client_metrics": client_records,
     }
+    if capture_checkpoint:
+        result["_checkpoint"] = {
+            "state_dict": {
+                name: value.detach().cpu().clone()
+                for name, value in global_model.state_dict().items()
+            },
+            "metadata": {
+                "selected_round": best_round if checkpoint == "best_validation" else rounds_executed,
+                "rounds_executed": rounds_executed,
+                "evaluation_checkpoint": checkpoint,
+                "checkpoint_metric": checkpoint_metric,
+                "checkpoint_surface": checkpoint_surface,
+                "selected_metric_value": float(
+                    best_metric if checkpoint == "best_validation" else candidate_metric
+                ),
+                "model_state_hash": model_state_hash(global_model),
+            },
+        }
+    return result
 
 
 run_reference_experiment = run_reference

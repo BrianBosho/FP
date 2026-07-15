@@ -1,12 +1,15 @@
 """Small, local result contract for one federated experiment.
 
 This module is deliberately independent of the experiment platform.  A caller
-creates :class:`ExperimentOutput` for one output directory and gets three
-ordinary files::
+creates :class:`ExperimentOutput` for one output directory and gets ordinary,
+portable files::
 
     output/
       config.yaml       # resolved configuration
       metrics.csv       # one row per round, appended as training runs
+      client_metrics.csv # long-form client validation/test records
+      checkpoint.pt     # selected server-model weights
+      checkpoint.json   # compact checkpoint protocol metadata
       result.json       # final success or failure record, written atomically
 
 There are no run IDs, registries, databases, Ray, W&B, pandas, or implicit
@@ -66,6 +69,26 @@ def _atomic_text(path: Path, text: str) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+    except Exception:
+        try:
+            os.unlink(temporary)
+        except FileNotFoundError:
+            pass
+        raise
+
+
+def _atomic_bytes(path: Path, payload: bytes) -> None:
+    """Replace a binary artifact atomically."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(
+        prefix=f".{path.name}.", suffix=".tmp", dir=path.parent
+    )
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(payload)
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(temporary, path)
@@ -140,6 +163,39 @@ def append_metrics(output_dir: str | Path, metrics: Mapping[str, Any]) -> Path:
     return path
 
 
+_CLIENT_METRIC_FIELDS = (
+    "client_id",
+    "round",
+    "model_surface",
+    "split",
+    "loss",
+    "accuracy",
+    "n_samples",
+)
+
+
+def append_client_metrics(output_dir: str | Path, metrics: Mapping[str, Any]) -> Path:
+    """Append one explicit long-form client record to ``client_metrics.csv``."""
+    if not isinstance(metrics, Mapping):
+        raise OutputValidationError("client metrics must be a mapping")
+    if set(metrics) != set(_CLIENT_METRIC_FIELDS):
+        raise OutputValidationError(
+            "client metrics fields must be exactly: " + ", ".join(_CLIENT_METRIC_FIELDS)
+        )
+    _check_json(metrics, "client_metrics")
+    path = Path(output_dir) / "client_metrics.csv"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    is_new = not path.exists() or path.stat().st_size == 0
+    with path.open("a", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=_CLIENT_METRIC_FIELDS, extrasaction="raise")
+        if is_new:
+            writer.writeheader()
+        writer.writerow(dict(metrics))
+        handle.flush()
+        os.fsync(handle.fileno())
+    return path
+
+
 def write_result(output_dir: str | Path, result: Mapping[str, Any]) -> Path:
     """Atomically write the final result record and return its path."""
 
@@ -152,6 +208,28 @@ def write_result(output_dir: str | Path, result: Mapping[str, Any]) -> Path:
     text = json.dumps(dict(result), indent=2, sort_keys=True, allow_nan=False) + "\n"
     _atomic_text(path, text)
     return path
+
+
+def write_checkpoint(
+    output_dir: str | Path,
+    payload: bytes,
+    metadata: Mapping[str, Any],
+) -> tuple[Path, Path]:
+    """Atomically persist selected weights and their JSON protocol metadata."""
+    if not isinstance(payload, bytes) or not payload:
+        raise OutputValidationError("checkpoint payload must be non-empty bytes")
+    if not isinstance(metadata, Mapping):
+        raise OutputValidationError("checkpoint metadata must be a mapping")
+    _check_json(metadata, "checkpoint_metadata")
+    output = Path(output_dir)
+    weights_path = output / "checkpoint.pt"
+    metadata_path = output / "checkpoint.json"
+    _atomic_bytes(weights_path, payload)
+    _atomic_text(
+        metadata_path,
+        json.dumps(dict(metadata), indent=2, sort_keys=True, allow_nan=False) + "\n",
+    )
+    return weights_path, metadata_path
 
 
 def write_failure(
@@ -175,6 +253,14 @@ class ExperimentOutput:
     def append_metrics(self, metrics: Mapping[str, Any]) -> Path:
         return append_metrics(self.output_dir, metrics)
 
+    def append_client_metrics(self, metrics: Mapping[str, Any]) -> Path:
+        return append_client_metrics(self.output_dir, metrics)
+
+    def write_checkpoint(
+        self, payload: bytes, metadata: Mapping[str, Any]
+    ) -> tuple[Path, Path]:
+        return write_checkpoint(self.output_dir, payload, metadata)
+
     def finish(self, result: Mapping[str, Any]) -> Path:
         record = dict(result)
         record.setdefault("status", "success")
@@ -189,7 +275,9 @@ __all__ = [
     "ExperimentOutput",
     "OutputValidationError",
     "append_metrics",
+    "append_client_metrics",
     "write_config",
+    "write_checkpoint",
     "write_failure",
     "write_result",
 ]

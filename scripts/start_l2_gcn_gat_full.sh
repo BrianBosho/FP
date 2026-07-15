@@ -6,7 +6,7 @@ set -Eeuo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-STORE_ROOT="${STORE_ROOT:-/home/bosho/lab/experiment_store/fedprop/l2_gcn_gat_smoke_local}"
+STORE_ROOT="${STORE_ROOT:-/home/bosho/lab/experiment_store/fedprop/l2_gcn_gat_client_macro_v1}"
 LOG_FILE="$STORE_ROOT/full_launcher.log"
 PID_FILE="$STORE_ROOT/full_launcher.pid"
 
@@ -25,11 +25,11 @@ nohup env \
   STORE_ROOT="$STORE_ROOT" \
   WANDB_UPLOAD=1 \
   WANDB_MODE=online \
-  WANDB_PROJECT=fedprop-tmlr-extended \
+  WANDB_PROJECT=fedprop-tmlr-l2-gat-client-macro-v1 \
   WANDB_ENTITY=bosho \
   MAX_WORKERS=1 \
   GPU_MAX_CONCURRENT=1 \
-  GPU_MIN_FREE_MB=8192 \
+  GPU_MIN_FREE_MB=32768 \
   MONITOR_GPU=1 \
   "$ROOT/scripts/run_l2_gcn_gat.sh" full \
   >"$LOG_FILE" 2>&1 &

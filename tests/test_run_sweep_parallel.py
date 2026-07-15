@@ -65,6 +65,32 @@ def test_cpu_conditions_are_bounded_and_leave_process_logs(tmp_path):
     assert all((run / "process.stderr.log").exists() for run in runs)
 
 
+def test_retry_archives_stale_append_only_artifacts(tmp_path):
+    config = tmp_path / "sweep.yaml"
+    config.write_text("dataset: Cora\nsweep:\n  seed: [0]\n", encoding="utf-8")
+    run_dir = tmp_path / "out" / "run_0001_seed-0"
+    run_dir.mkdir(parents=True)
+    (run_dir / "metrics.csv").write_text("round,loss\n1,9.9\n", encoding="utf-8")
+    (run_dir / "client_metrics.csv").write_text("stale\n", encoding="utf-8")
+    (run_dir / "result.json").write_text('{"status":"failure"}\n', encoding="utf-8")
+
+    assert run_parallel_sweep(
+        config,
+        tmp_path / "out",
+        command="python -c 'import sys; sys.exit(0)'",
+        poll_seconds=0.01,
+    ) == 0
+
+    assert not (run_dir / "metrics.csv").exists()
+    assert not (run_dir / "client_metrics.csv").exists()
+    assert not (run_dir / "result.json").exists()
+    histories = list((run_dir / "attempt_history").iterdir())
+    assert len(histories) == 1
+    assert (histories[0] / "metrics.csv.previous").read_text(encoding="utf-8") == "round,loss\n1,9.9\n"
+    assert (histories[0] / "client_metrics.csv.previous").read_text(encoding="utf-8") == "stale\n"
+    assert not list(run_dir.rglob("result.json"))
+
+
 def test_multiple_configs_share_output_root_and_scheduler(tmp_path):
     cora = tmp_path / "cora.yaml"
     pubmed = tmp_path / "pubmed.yaml"
@@ -90,6 +116,11 @@ def test_wandb_uses_resolved_config_and_subprocess_status(tmp_path, monkeypatch)
     run_dir.mkdir()
     (run_dir / "config.yaml").write_text("dataset: Cora\nuse_wandb: false\n", encoding="utf-8")
     (run_dir / "metrics.csv").write_text("round,loss\n1,0.5\n", encoding="utf-8")
+    (run_dir / "client_metrics.csv").write_text(
+        "client_id,round,model_surface,split,loss,accuracy,n_samples\n"
+        "0,1,aggregated_global_post_fedavg,validation,0.4,0.8,5\n",
+        encoding="utf-8",
+    )
     (run_dir / "result.json").write_text(json.dumps({"status": "failure", "error": "boom"}), encoding="utf-8")
     pending = PendingCondition(0, "run_0001", {"dataset": "raw"}, run_dir, tmp_path / "config.yaml")
     captured = {}
@@ -101,18 +132,53 @@ def test_wandb_uses_resolved_config_and_subprocess_status(tmp_path, monkeypatch)
         def finish(self):
             captured["summary"] = dict(self.summary)
 
+        def log_artifact(self, artifact):
+            captured["artifact"] = artifact
+
+    class FakeTable:
+        def __init__(self, *, columns):
+            self.columns = columns
+            self.data = []
+
+        def add_data(self, *values):
+            self.data.append(values)
+
+    class FakeArtifact:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+            self.files = []
+
+        def add_file(self, path, *, name):
+            self.files.append((path, name))
+
     fake_run = FakeRun()
 
     def fake_init(**kwargs):
         captured["config"] = kwargs["config"]
         return fake_run
 
-    fake_wandb = SimpleNamespace(init=fake_init, log=lambda payload, **kwargs: captured.setdefault("logs", []).append((payload, kwargs)))
+    fake_wandb = SimpleNamespace(
+        init=fake_init,
+        log=lambda payload, **kwargs: captured.setdefault("logs", []).append((payload, kwargs)),
+        Table=FakeTable,
+        Artifact=FakeArtifact,
+    )
     monkeypatch.setitem(__import__("sys").modules, "wandb", fake_wandb)
     log_wandb(pending, return_code=3, project="TMLR", entity=None, mode="offline")
 
     assert captured["config"] == {"dataset": "Cora", "use_wandb": False}
-    assert captured["logs"] == [({"loss": 0.5}, {"step": 1})]
+    assert captured["logs"][0] == ({"loss": 0.5}, {"step": 1})
+    table_payload, table_kwargs = captured["logs"][1]
+    assert table_kwargs == {}
+    assert table_payload["server_on_clients/records"].data == [
+        (0.0, 1.0, "aggregated_global_post_fedavg", "validation", 0.4, 0.8, 5.0)
+    ]
+    assert {name for _, name in captured["artifact"].files} == {
+        "config.yaml",
+        "metrics.csv",
+        "client_metrics.csv",
+        "result.json",
+    }
     assert captured["summary"]["scheduler/status"] == "failure"
     assert captured["summary"]["scheduler/return_code"] == 3
     assert captured["config"] == {"dataset": "Cora", "use_wandb": False}

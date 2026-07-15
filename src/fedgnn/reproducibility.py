@@ -362,6 +362,7 @@ def collect_reproducibility_metadata(
         metadata["protocol"] = {
             "evaluation_checkpoint": config.get("evaluation_checkpoint", "best_validation"),
             "checkpoint_metric": config.get("checkpoint_metric", "validation_accuracy"),
+            "checkpoint_surface": config.get("checkpoint_surface", "global_full_graph"),
         }
         metadata["config_seed_fields"] = {
             key: int(value) for key, value in config.items()

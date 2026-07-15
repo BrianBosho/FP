@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 from collections import Counter
 from pathlib import Path
@@ -24,6 +25,56 @@ BAD_LOG_PATTERNS = (
     re.compile(r"actor.*lost", re.IGNORECASE),
     re.compile(r"requested.*cuda.*falling back to cpu", re.IGNORECASE),
 )
+
+
+def _check_recovery_bundle(run_dir: Path, metrics: dict[str, Any]) -> int:
+    """Require explicit client records and the selected-model checkpoint."""
+
+    if metrics.get("checkpoint_surface") != "client_macro":
+        raise RuntimeError(f"{run_dir}: checkpoint_surface is not client_macro")
+    for name in ("config.yaml", "metrics.csv", "client_metrics.csv", "checkpoint.pt", "checkpoint.json"):
+        path = run_dir / name
+        if not path.is_file() or path.stat().st_size == 0:
+            raise RuntimeError(f"{run_dir}: missing or empty {name}")
+    with (run_dir / "client_metrics.csv").open(newline="", encoding="utf-8") as handle:
+        rows = list(csv.DictReader(handle))
+    rounds = int(metrics.get("rounds_executed") or 0)
+    clients = int(metrics.get("num_clients") or 0)
+    expected = 2 * rounds * clients + clients
+    if len(rows) != expected:
+        raise RuntimeError(
+            f"{run_dir}: expected {expected} client records, found {len(rows)}"
+        )
+    expected_ids = set(range(clients))
+    for round_index in range(1, rounds + 1):
+        for surface in ("local_post_train", "aggregated_global_post_fedavg"):
+            selected = [
+                row for row in rows
+                if int(row["round"]) == round_index
+                and row.get("model_surface") == surface
+                and row.get("split") == "validation"
+            ]
+            if len(selected) != clients or {int(row["client_id"]) for row in selected} != expected_ids:
+                raise RuntimeError(
+                    f"{run_dir}: round {round_index} {surface} records are incomplete"
+                )
+            if any(
+                int(row["n_samples"]) <= 0 or row["loss"] == "" or row["accuracy"] == ""
+                for row in selected
+            ):
+                raise RuntimeError(
+                    f"{run_dir}: round {round_index} {surface} contains empty/non-finite metrics"
+                )
+    test_rows = [
+        row for row in rows
+        if row.get("model_surface") == "selected_global_checkpoint" and row.get("split") == "test"
+    ]
+    if len(test_rows) != clients or {int(row["client_id"]) for row in test_rows} != set(range(clients)):
+        raise RuntimeError(f"{run_dir}: selected checkpoint test records are incomplete")
+    checkpoint = json.loads((run_dir / "checkpoint.json").read_text(encoding="utf-8"))
+    if checkpoint.get("checkpoint_surface") != "client_macro":
+        raise RuntimeError(f"{run_dir}: checkpoint metadata surface is not client_macro")
+    return len(rows)
 
 
 def _records(root: Path) -> list[tuple[Path, dict[str, Any]]]:
@@ -65,6 +116,14 @@ def check_store(root: str | Path, *, expected_count: int, marker: str | Path | N
             raise RuntimeError(f"{run_dir}: missing client-count execution metadata")
         if int(execution.get("max_concurrent_clients") or 0) > num_clients:
             raise RuntimeError(f"{run_dir}: max_concurrent_clients exceeds client count")
+        expected_concurrent = 6 if str(record.get("dataset")).lower() == "ogbn-arxiv" else num_clients
+        if int(execution.get("max_concurrent_clients") or 0) != expected_concurrent:
+            raise RuntimeError(
+                f"{run_dir}: expected max_concurrent_clients={expected_concurrent}, "
+                f"got {execution.get('max_concurrent_clients')!r}"
+            )
+        if bool(execution.get("all_clients_simultaneous")) != (expected_concurrent == num_clients):
+            raise RuntimeError(f"{run_dir}: all_clients_simultaneous metadata is inconsistent")
         actor_memory = execution.get("actor_memory_final") or []
         if len(actor_memory) != num_clients:
             raise RuntimeError(
@@ -74,6 +133,7 @@ def check_store(root: str | Path, *, expected_count: int, marker: str | Path | N
             raise RuntimeError(f"{run_dir}: at least one Ray client reported no CUDA allocation")
         if not isinstance(metrics.get("rounds"), list) or not metrics["rounds"]:
             raise RuntimeError(f"{run_dir}: no per-round metrics recorded")
+        client_record_count = _check_recovery_bundle(run_dir, metrics)
         for log_name in ("process.stdout.log", "process.stderr.log"):
             path = run_dir / log_name
             if path.exists():
@@ -89,6 +149,7 @@ def check_store(root: str | Path, *, expected_count: int, marker: str | Path | N
                 "num_clients": num_clients,
                 "all_clients_simultaneous": execution.get("all_clients_simultaneous"),
                 "rounds_executed": metrics.get("rounds_executed"),
+                "client_record_count": client_record_count,
             }
         )
     if set(methods) != METHODS:

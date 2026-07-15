@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import io
 import json
 import math
 from collections.abc import Sequence
@@ -65,6 +66,7 @@ _SIMPLE_ALLOWED_KEYS = frozenset(
         "aggregation",
         "evaluation_checkpoint",
         "checkpoint_metric",
+        "checkpoint_surface",
         "partition_label_policy",
         "fulltraining_flag",
         "use_pe",
@@ -283,6 +285,9 @@ def _resolve_config(raw: Mapping[str, Any]) -> dict[str, Any]:
             "checkpoint_metric": str(
                 config.get("checkpoint_metric", "validation_accuracy")
             ),
+            "checkpoint_surface": str(
+                config.get("checkpoint_surface", "global_full_graph")
+            ),
             # The new paper path must not silently use validation/test labels
             # when constructing Dirichlet client assignments. Legacy callers
             # retain their explicit all_nodes configuration separately.
@@ -332,6 +337,10 @@ def _resolve_config(raw: Mapping[str, Any]) -> dict[str, Any]:
     if config["checkpoint_metric"] not in {"validation_accuracy", "validation_loss"}:
         raise ValueError(
             "checkpoint_metric must be 'validation_accuracy' or 'validation_loss'"
+        )
+    if config["checkpoint_surface"] not in {"global_full_graph", "client_macro"}:
+        raise ValueError(
+            "checkpoint_surface must be 'global_full_graph' or 'client_macro'"
         )
 
     seed = config.get("experiment_seed", 0)
@@ -428,6 +437,7 @@ def run_experiment(config: Mapping[str, Any], output_dir: str | Path) -> dict[st
                 dataset_name=dataset_name,
                 model_type=resolved["model_type"],
                 device=device,
+                capture_checkpoint=True,
             )
         else:
             result = run_reference(
@@ -437,7 +447,20 @@ def run_experiment(config: Mapping[str, Any], output_dir: str | Path) -> dict[st
                 dataset_name=dataset_name,
                 model_type=resolved["model_type"],
                 device=device,
+                capture_checkpoint=True,
             )
+        checkpoint = result.pop("_checkpoint")
+        checkpoint_buffer = io.BytesIO()
+        torch.save(
+            {
+                "state_dict": checkpoint["state_dict"],
+                "metadata": checkpoint["metadata"],
+            },
+            checkpoint_buffer,
+        )
+        output.write_checkpoint(
+            checkpoint_buffer.getvalue(), _json_safe(checkpoint["metadata"])
+        )
         for row in result.get("rounds", []):
             output.append_metrics(
                 _json_safe(
@@ -445,11 +468,17 @@ def run_experiment(config: Mapping[str, Any], output_dir: str | Path) -> dict[st
                         "round": row.get("round"),
                         "validation_loss": row.get("validation_loss"),
                         "validation_accuracy": row.get("validation_accuracy"),
+                        "client_macro_validation_loss": row.get("client_macro_validation_loss"),
+                        "client_macro_validation_accuracy": row.get("client_macro_validation_accuracy"),
+                        "client_micro_validation_loss": row.get("client_micro_validation_loss"),
+                        "client_micro_validation_accuracy": row.get("client_micro_validation_accuracy"),
                         # Test labels are touched only after checkpoint
                         # selection; per-round files contain validation only.
                     }
                 )
             )
+        for row in result.get("client_metrics", []):
+            output.append_client_metrics(_json_safe(row))
         record = {
             "status": "success",
             "error": None,
