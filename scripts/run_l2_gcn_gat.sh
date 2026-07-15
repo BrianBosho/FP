@@ -19,6 +19,7 @@ STORE_ROOT="${STORE_ROOT:-/home/bosho/lab/experiment_store/fedprop/l2_gcn_gat}"
 WANDB_PROJECT="${WANDB_PROJECT:-fedprop-tmlr-extended}"
 WANDB_ENTITY="${WANDB_ENTITY:-bosho}"
 WANDB_MODE="${WANDB_MODE:-online}"
+WANDB_UPLOAD="${WANDB_UPLOAD:-1}"
 GPU_MIN_FREE_MB="${GPU_MIN_FREE_MB:-8192}"
 GPU_MAX_CONCURRENT="${GPU_MAX_CONCURRENT:-1}"
 MAX_WORKERS="${MAX_WORKERS:-1}"
@@ -51,6 +52,7 @@ echo "repo=$ROOT"
 echo "python=$PYTHON_BIN"
 echo "store=$STORE_ROOT"
 echo "max_workers=$MAX_WORKERS gpu_max_concurrent=$GPU_MAX_CONCURRENT gpu_min_free_mb=$GPU_MIN_FREE_MB"
+echo "wandb_upload=$WANDB_UPLOAD wandb_mode=$WANDB_MODE"
 
 "$PYTHON_BIN" - <<'PY'
 import torch
@@ -100,6 +102,17 @@ run_sweep() {
   shift 5
   mkdir -p "$output"
   echo "=== RUN $label ==="
+  local -a wandb_args=()
+  if [[ "$WANDB_UPLOAD" == "1" ]]; then
+    wandb_args=(
+      --wandb-project "$WANDB_PROJECT"
+      --wandb-entity "$WANDB_ENTITY"
+      --wandb-group "$group"
+      --wandb-mode "$WANDB_MODE"
+    )
+  else
+    echo "W&B disabled: no upload or local W&B run will be created"
+  fi
   "$PYTHON_BIN" scripts/run_sweep_parallel.py \
     --config "$@" \
     --output "$output" \
@@ -109,10 +122,7 @@ run_sweep() {
     --gpu-max-concurrent "$GPU_MAX_CONCURRENT" \
     --poll-seconds "$POLL_SECONDS" \
     --keep-going \
-    --wandb-project "$WANDB_PROJECT" \
-    --wandb-entity "$WANDB_ENTITY" \
-    --wandb-group "$group" \
-    --wandb-mode "$WANDB_MODE" &
+    "${wandb_args[@]}" &
   sweep_pid=$!
   local sweep_status=0
   wait "$sweep_pid" || sweep_status=$?
@@ -143,4 +153,8 @@ if [[ "$MODE" == "full" || "$MODE" == "all" ]]; then
   run_sweep "L=2 GAT full panel" "$STORE_ROOT/gat_l2" 420 "$STORE_ROOT/gat_l2/.complete.json" "gat-l2-full" "${GAT_CONFIGS[@]}"
 fi
 
-echo "Completed mode=$MODE. Local artifacts are under $STORE_ROOT; W&B uploads were requested with mode=$WANDB_MODE."
+if [[ "$WANDB_UPLOAD" == "1" ]]; then
+  echo "Completed mode=$MODE. Local artifacts are under $STORE_ROOT; W&B uploads were requested with mode=$WANDB_MODE."
+else
+  echo "Completed mode=$MODE. Local artifacts are under $STORE_ROOT; W&B was disabled and nothing was uploaded."
+fi
