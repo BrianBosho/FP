@@ -21,6 +21,18 @@ DEFAULT_NUM_NEIGHBORS = [10, 10, 10]
 OGBN_ARXIV_BATCH_SIZE = 2048 # Smaller batch size for ogbn-arxiv
 OGBN_ARXIV_NUM_NEIGHBORS = [25, 25]  # Increased from 10 to reduce variance while avoiding OOM
 
+
+def _resolve_client_device(device, client_id: int) -> str:
+    """Resolve an actor compute device without silently changing the protocol."""
+    device_str = str(device)
+    if device_str in ("cuda", "cuda:0") and not torch.cuda.is_available():
+        raise RuntimeError(
+            f"Client {client_id}: CUDA was requested but is unavailable in "
+            "the Ray worker; CPU fallback is disabled for canonical runs"
+        )
+    return device_str
+
+
 # Default to no GPU reservation; src.run.initialize_clients applies a
 # config-driven num_gpus override via FLClient.options(...).
 @ray.remote(num_gpus=0)
@@ -43,9 +55,7 @@ class FLClient:
               f"torch.cuda.is_available={torch.cuda.is_available()} "
               f"torch.cuda.device_count={torch.cuda.device_count() if torch.cuda.is_available() else 0} "
               f"requested_device={_device_str}")
-        if _device_str in ("cuda", "cuda:0") and not torch.cuda.is_available():
-            print(f"[Client {client_id}] WARNING: CUDA requested but not available in worker, falling back to CPU")
-            _device_str = "cpu"
+        _device_str = _resolve_client_device(_device_str, client_id)
         self.DEVICE = _device_str
         self.target_device = torch.device(_device_str)
         self.cpu_device = torch.device("cpu")

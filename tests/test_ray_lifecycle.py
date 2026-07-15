@@ -45,6 +45,17 @@ def test_resolve_torch_device_falls_back_when_gpu_unusable(monkeypatch):
     assert str(run_utils.resolve_torch_device("cuda")) == "cpu"
 
 
+def test_canonical_ray_client_rejects_cuda_to_cpu_fallback(monkeypatch):
+    pytest.importorskip("ray")
+    pytest.importorskip("torch")
+    from src.fedgnn.fl import client as client_module
+
+    monkeypatch.setattr(client_module.torch.cuda, "is_available", lambda: False)
+
+    with pytest.raises(RuntimeError, match="CPU fallback is disabled"):
+        client_module._resolve_client_device("cuda", 3)
+
+
 def test_run_experiments_reuses_one_ray_runtime_across_conditions(tmp_path, monkeypatch):
     pytest.importorskip("ray")
     pytest.importorskip("torch")

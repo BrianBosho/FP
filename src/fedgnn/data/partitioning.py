@@ -260,15 +260,15 @@ def _process_client_fp_pe(
 
     if use_feature_prop:
         requested_fp_device = config.get("feature_prop_device", "cpu") if config is not None else "cpu"
-        fp_device = resolve_torch_device(requested_fp_device)
+        fp_device = resolve_torch_device(requested_fp_device, fallback_to_cpu=False)
         requested_fp_device_str = str(requested_fp_device).strip().lower()
-        if requested_fp_device_str.startswith(("gpu", "cuda")) and fp_device.type == "cpu":
-            print(f"[client {i}] feature_prop_device={requested_fp_device} requested but CUDA unavailable; using CPU.")
-        elif requested_fp_device_str.startswith("gpu") and fp_device.type == "cuda":
+        if requested_fp_device_str.startswith("gpu") and fp_device.type == "cuda":
             print(f"[client {i}] feature_prop_device={requested_fp_device} resolved to {fp_device}.")
         if fp_device.type == "cuda" and not cuda_usable():
-            print(f"[client {i}] feature_prop_device={requested_fp_device} requested but CUDA unavailable; using CPU.")
-            fp_device = torch.device("cpu")
+            raise RuntimeError(
+                f"client {i}: feature_prop_device={requested_fp_device} was "
+                "requested but CUDA is unavailable; CPU fallback is disabled"
+            )
 
         alpha = config.get("alpha", 0.5) if config is not None else 0.5
 
@@ -302,10 +302,10 @@ def _process_client_fp_pe(
             except (torch.cuda.OutOfMemoryError, RuntimeError) as _e:
                 _msg = str(_e)
                 if "CUDA" in _msg or "cuda" in _msg or "cusparse" in _msg or "out of memory" in _msg.lower():
-                    print(f"[client {i}] FP on GPU failed ({type(_e).__name__}: {_msg[:120]}); retrying on CPU")
-                    torch.cuda.empty_cache()
-                    import gc; gc.collect()
-                    fp_device = torch.device("cpu")
+                    raise RuntimeError(
+                        f"client {i}: GPU feature propagation failed and CPU "
+                        f"fallback is disabled: {type(_e).__name__}: {_msg[:160]}"
+                    ) from _e
                 else:
                     raise
         if x_fp is None:

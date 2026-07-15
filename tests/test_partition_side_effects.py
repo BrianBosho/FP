@@ -1,5 +1,6 @@
 """A3 first slice: partitioning is pure by default; diagnostics are explicit."""
 
+import pytest
 import torch
 from torch_geometric.data import Data
 
@@ -84,3 +85,23 @@ def test_partition_data_with_logs_preserves_explicit_legacy_diagnostics(tmp_path
 
     log_files = list((tmp_path / "propagation_stats").glob("*.json"))
     assert len(log_files) == 1
+
+
+def test_partition_feature_propagation_rejects_cuda_to_cpu_fallback(tmp_path, monkeypatch):
+    import src.fedgnn.data.partitioning as partitioning
+
+    config = _config(tmp_path)
+    config["feature_prop_device"] = "cuda"
+    monkeypatch.setattr(partitioning, "cuda_usable", lambda: False)
+
+    with pytest.raises(RuntimeError, match="CPU fallback is disabled"):
+        partition_data(
+            _toy_graph(),
+            num_clients=2,
+            beta=1.0,
+            device="cpu",
+            hop=1,
+            use_feature_prop=True,
+            mode="adjacency",
+            config=config,
+        )
