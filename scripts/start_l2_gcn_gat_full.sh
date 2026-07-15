@@ -21,15 +21,24 @@ if [[ -s "$PID_FILE" ]]; then
   fi
 fi
 
+# Resource-aware concurrency (overridable at launch, e.g. GPU_MAX_CONCURRENT=3).
+# Defaults raised to 2 to use idle GPU/CPU/RAM headroom on the single L40.
+# GPU_MIN_FREE_MB gates admission on measured free VRAM, so heavy conditions
+# (ogbn-arxiv) auto-serialize instead of racing into OOM.  A single coordinated
+# launcher tracks GPU occupancy; never start a second launcher on the same store.
+MAX_WORKERS="${MAX_WORKERS:-2}"
+GPU_MAX_CONCURRENT="${GPU_MAX_CONCURRENT:-2}"
+GPU_MIN_FREE_MB="${GPU_MIN_FREE_MB:-32768}"
+
 nohup env \
   STORE_ROOT="$STORE_ROOT" \
   WANDB_UPLOAD=1 \
   WANDB_MODE=online \
   WANDB_PROJECT=fedprop-tmlr-l2-gat-client-macro-v1 \
   WANDB_ENTITY=bosho \
-  MAX_WORKERS=1 \
-  GPU_MAX_CONCURRENT=1 \
-  GPU_MIN_FREE_MB=32768 \
+  MAX_WORKERS="$MAX_WORKERS" \
+  GPU_MAX_CONCURRENT="$GPU_MAX_CONCURRENT" \
+  GPU_MIN_FREE_MB="$GPU_MIN_FREE_MB" \
   MONITOR_GPU=1 \
   "$ROOT/scripts/run_l2_gcn_gat.sh" full \
   >"$LOG_FILE" 2>&1 &
