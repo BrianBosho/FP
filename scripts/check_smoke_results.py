@@ -1,0 +1,109 @@
+"""Validate one completed six-method smoke output."""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+import re
+from typing import Any
+
+
+METHODS = {
+    "zero_hop_owned_only",
+    "zero_fill_augmented",
+    "client_mean_fill_augmented",
+    "fedprop_adjacency_v1",
+    "fedprop_diffusion_v1",
+    "full_features_augmented",
+}
+BAD_LOG_PATTERNS = (
+    re.compile(r"cuda out of memory", re.IGNORECASE),
+    re.compile(r"out of memory", re.IGNORECASE),
+    re.compile(r"actor.*lost", re.IGNORECASE),
+    re.compile(r"requested.*cuda.*falling back to cpu", re.IGNORECASE),
+)
+
+
+def _records(root: Path) -> list[tuple[Path, dict[str, Any]]]:
+    output: list[tuple[Path, dict[str, Any]]] = []
+    for path in sorted(root.rglob("result.json")):
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError):
+            continue
+        if isinstance(record, dict):
+            output.append((path.parent, record))
+    return output
+
+
+def check_smoke(root: str | Path, *, expected_count: int = 6, marker: str | Path | None = None) -> dict[str, Any]:
+    base = Path(root)
+    records = _records(base)
+    if len(records) != expected_count:
+        raise RuntimeError(f"expected {expected_count} result.json files under {base}, found {len(records)}")
+
+    methods: set[str] = set()
+    checks: list[dict[str, Any]] = []
+    for run_dir, record in records:
+        if record.get("status") != "success":
+            raise RuntimeError(f"{run_dir}: status is {record.get('status')!r}")
+        method = str(record.get("method"))
+        methods.add(method)
+        metrics = record.get("metrics") or {}
+        metadata = metrics.get("metadata") or record.get("metadata") or {}
+        execution = metadata.get("execution") or {}
+        if metadata.get("device") != "cuda":
+            raise RuntimeError(f"{run_dir}: result did not record CUDA execution")
+        if not execution:
+            raise RuntimeError(f"{run_dir}: missing Ray execution metadata")
+        if int(execution.get("num_clients", 0)) != 10:
+            raise RuntimeError(f"{run_dir}: expected 10 clients, got {execution.get('num_clients')!r}")
+        if not bool(execution.get("all_clients_simultaneous")):
+            raise RuntimeError(f"{run_dir}: Ray did not report all clients simultaneous")
+        if execution.get("backend") != "ray":
+            raise RuntimeError(f"{run_dir}: execution backend is not Ray")
+        if not isinstance(metrics.get("rounds"), list) or not metrics["rounds"]:
+            raise RuntimeError(f"{run_dir}: no per-round metrics recorded")
+        for log_name in ("process.stdout.log", "process.stderr.log"):
+            path = run_dir / log_name
+            if path.exists():
+                text = path.read_text(encoding="utf-8", errors="replace")
+                for pattern in BAD_LOG_PATTERNS:
+                    if pattern.search(text):
+                        raise RuntimeError(f"{run_dir}: smoke log matches {pattern.pattern!r}")
+        checks.append(
+            {
+                "run": run_dir.name,
+                "method": method,
+                "device": metadata.get("device"),
+                "num_clients": execution.get("num_clients", metrics.get("num_clients")),
+                "all_clients_simultaneous": execution.get("all_clients_simultaneous"),
+                "rounds_executed": metrics.get("rounds_executed"),
+                "peak_gpu_memory_bytes": (metadata.get("resources") or {}).get("peak_gpu_memory_bytes"),
+            }
+        )
+    if methods != METHODS:
+        raise RuntimeError(f"smoke methods mismatch: expected {sorted(METHODS)}, got {sorted(methods)}")
+
+    result = {"status": "passed", "root": str(base.resolve()), "count": len(records), "checks": checks}
+    if marker is not None:
+        marker_path = Path(marker)
+        marker_path.parent.mkdir(parents=True, exist_ok=True)
+        marker_path.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return result
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", required=True)
+    parser.add_argument("--expected-count", type=int, default=6)
+    parser.add_argument("--marker")
+    args = parser.parse_args()
+    result = check_smoke(args.output, expected_count=args.expected_count, marker=args.marker)
+    print(json.dumps(result, indent=2, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

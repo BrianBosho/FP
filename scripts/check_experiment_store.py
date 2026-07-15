@@ -1,0 +1,112 @@
+"""Check that a completed scalar sweep has the expected successful records."""
+
+from __future__ import annotations
+
+import argparse
+import json
+from collections import Counter
+from pathlib import Path
+import re
+from typing import Any
+
+
+METHODS = {
+    "zero_hop_owned_only",
+    "zero_fill_augmented",
+    "client_mean_fill_augmented",
+    "fedprop_adjacency_v1",
+    "fedprop_diffusion_v1",
+    "full_features_augmented",
+}
+BAD_LOG_PATTERNS = (
+    re.compile(r"cuda out of memory", re.IGNORECASE),
+    re.compile(r"out of memory", re.IGNORECASE),
+    re.compile(r"actor.*lost", re.IGNORECASE),
+    re.compile(r"requested.*cuda.*falling back to cpu", re.IGNORECASE),
+)
+
+
+def _records(root: Path) -> list[tuple[Path, dict[str, Any]]]:
+    records: list[tuple[Path, dict[str, Any]]] = []
+    for path in sorted(root.rglob("result.json")):
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError):
+            continue
+        if isinstance(record, dict):
+            records.append((path.parent, record))
+    return records
+
+
+def check_store(root: str | Path, *, expected_count: int, marker: str | Path | None = None) -> dict[str, Any]:
+    base = Path(root)
+    records = _records(base)
+    if len(records) != expected_count:
+        raise RuntimeError(
+            f"expected {expected_count} result.json files under {base}, found {len(records)}"
+        )
+
+    methods: Counter[str] = Counter()
+    checks: list[dict[str, Any]] = []
+    for run_dir, record in records:
+        if record.get("status") != "success":
+            raise RuntimeError(f"{run_dir}: status is {record.get('status')!r}")
+        method = str(record.get("method"))
+        methods[method] += 1
+        metrics = record.get("metrics") or {}
+        metadata = metrics.get("metadata") or record.get("metadata") or {}
+        execution = metadata.get("execution") or {}
+        if metadata.get("device") != "cuda":
+            raise RuntimeError(f"{run_dir}: result did not record CUDA execution")
+        if execution.get("backend") != "ray":
+            raise RuntimeError(f"{run_dir}: execution backend is not Ray")
+        if not execution.get("num_clients"):
+            raise RuntimeError(f"{run_dir}: missing client-count execution metadata")
+        if not isinstance(metrics.get("rounds"), list) or not metrics["rounds"]:
+            raise RuntimeError(f"{run_dir}: no per-round metrics recorded")
+        for log_name in ("process.stdout.log", "process.stderr.log"):
+            path = run_dir / log_name
+            if path.exists():
+                text = path.read_text(encoding="utf-8", errors="replace")
+                for pattern in BAD_LOG_PATTERNS:
+                    if pattern.search(text):
+                        raise RuntimeError(f"{run_dir}: log matches {pattern.pattern!r}")
+        checks.append(
+            {
+                "run": run_dir.name,
+                "method": method,
+                "device": metadata.get("device"),
+                "num_clients": execution.get("num_clients"),
+                "all_clients_simultaneous": execution.get("all_clients_simultaneous"),
+                "rounds_executed": metrics.get("rounds_executed"),
+            }
+        )
+    if set(methods) != METHODS:
+        raise RuntimeError(f"method set mismatch: expected {sorted(METHODS)}, got {sorted(methods)}")
+
+    result = {
+        "status": "passed",
+        "root": str(base.resolve()),
+        "count": len(records),
+        "method_counts": dict(sorted(methods.items())),
+        "checks": checks,
+    }
+    if marker is not None:
+        marker_path = Path(marker)
+        marker_path.parent.mkdir(parents=True, exist_ok=True)
+        marker_path.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return result
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", required=True)
+    parser.add_argument("--expected-count", required=True, type=int)
+    parser.add_argument("--marker")
+    args = parser.parse_args()
+    print(json.dumps(check_store(args.output, expected_count=args.expected_count, marker=args.marker), indent=2, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
