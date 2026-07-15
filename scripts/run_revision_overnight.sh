@@ -5,7 +5,8 @@
 #   nohup /home/bosho/lab/codebases/fp/scripts/run_revision_overnight.sh >/dev/null 2>&1 &
 #
 # The output root is stable and resumable. Override settings with environment
-# variables such as FEDPROP_OUTPUT, MAX_WORKERS, WANDB_PROJECT, or RUN_TESTS=0.
+# variables such as FEDPROP_OUTPUT, MAX_WORKERS, GPU_MAX_CONCURRENT,
+# WANDB_PROJECT, or RUN_TESTS=0.
 
 set -Eeuo pipefail
 
@@ -21,6 +22,7 @@ WANDB_MODE="${WANDB_MODE:-online}"
 WANDB_GROUP="${WANDB_GROUP:-tmlr-strict-l1-resumed-480}"
 MAX_WORKERS="${MAX_WORKERS:-1}"
 GPU_MIN_FREE_MB="${GPU_MIN_FREE_MB:-8192}"
+GPU_MAX_CONCURRENT="${GPU_MAX_CONCURRENT:-1}"
 POLL_SECONDS="${POLL_SECONDS:-2}"
 RUN_TESTS="${RUN_TESTS:-1}"
 PREFLIGHT_ONLY="${PREFLIGHT_ONLY:-0}"
@@ -137,6 +139,7 @@ printf '[%s] launching 480 resumable conditions with Ray client concurrency\n' "
   --run \
   --max-workers "$MAX_WORKERS" \
   --gpu-min-free-mb "$GPU_MIN_FREE_MB" \
+  --gpu-max-concurrent "$GPU_MAX_CONCURRENT" \
   --poll-seconds "$POLL_SECONDS" \
   --keep-going \
   --wandb-project "$WANDB_PROJECT" \

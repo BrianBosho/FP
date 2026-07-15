@@ -24,9 +24,16 @@ def test_choose_gpu_respects_reservations_and_threshold():
         GPUState("0", free_mb=8000),
         GPUState("1", free_mb=12000),
     ]
-    assert choose_gpu(config, states, {"1"}, 7000) == "0"
-    assert choose_gpu(config, states, {"0", "1"}, 7000) is None
-    assert choose_gpu({"device": "cpu"}, states, set(), 7000) is None
+    assert choose_gpu(config, states, {"1": 1}, 7000) == "0"
+    assert choose_gpu(config, states, {"0": 1, "1": 1}, 7000) is None
+    assert choose_gpu({"device": "cpu"}, states, {}, 7000) is None
+
+
+def test_choose_gpu_allows_sharing_up_to_max_concurrent():
+    config = {"device": "cuda"}
+    states = [GPUState("0", free_mb=8000)]
+    assert choose_gpu(config, states, {"0": 1}, 7000, max_concurrent=2) == "0"
+    assert choose_gpu(config, states, {"0": 2}, 7000, max_concurrent=2) is None
 
 
 def test_dry_run_does_not_create_output(tmp_path, capsys):

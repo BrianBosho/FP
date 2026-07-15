@@ -7,12 +7,12 @@ GPU conditions are admitted only when ``nvidia-smi`` reports a device with at
 least ``--gpu-min-free-mb`` available.  A reserved device is held until that
 condition exits and is exposed through ``CUDA_VISIBLE_DEVICES``.
 
-W&B is opt-in at this boundary.  When ``--wandb-project`` is supplied, one
-W&B runs are uploaded after the training queue finishes and receive the resolved
-scalar config, per-round rows from ``metrics.csv``, and final scalar values
-from ``result.json``.  The core runner never imports W&B and remains usable
-without the package or network access.  Use ``--wandb-mode offline`` for a
-local W&B log that can be synced later.
+W&B is opt-in at this boundary.  When ``--wandb-project`` is supplied, each
+condition is uploaded immediately after it exits (success or failure) and
+receives the resolved scalar config, per-round rows from ``metrics.csv``, and
+final scalar values from ``result.json``.  The core runner never imports W&B
+and remains usable without the package or network access.  Use
+``--wandb-mode offline`` for a local W&B log that can be synced later.
 
 Examples::
 
@@ -147,10 +147,11 @@ def needs_gpu(config: Mapping[str, Any]) -> bool:
 def choose_gpu(
     config: Mapping[str, Any],
     states: Sequence[GPUState],
-    reserved: set[str],
+    occupancy: Mapping[str, int],
     minimum_free_mb: int,
+    max_concurrent: int = 1,
 ) -> str | None:
-    """Choose one currently-free GPU for a condition, if possible."""
+    """Choose one GPU with spare occupancy slots for a condition, if possible."""
 
     if not needs_gpu(config):
         return None
@@ -158,7 +159,11 @@ def choose_gpu(
     # requests are assigned to the device with the most free memory.
     value = requested_device(config)
     explicit = value.split(":", 1)[1] if ":" in value else None
-    candidates = [state for state in states if state.index not in reserved and state.free_mb >= minimum_free_mb]
+    candidates = [
+        state
+        for state in states
+        if occupancy.get(state.index, 0) < max_concurrent and state.free_mb >= minimum_free_mb
+    ]
     if explicit is not None:
         candidates = [state for state in candidates if state.index == explicit]
     if not candidates:
@@ -403,6 +408,7 @@ def run_parallel_sweep(
     keep_going: bool = False,
     max_workers: int = 1,
     gpu_min_free_mb: int = 0,
+    gpu_max_concurrent: int = 1,
     poll_seconds: float = 10.0,
     wandb_project: str | None = None,
     wandb_entity: str | None = None,
@@ -415,6 +421,8 @@ def run_parallel_sweep(
         raise ValueError("max_workers must be at least 1")
     if gpu_min_free_mb < 0:
         raise ValueError("gpu_min_free_mb must be non-negative")
+    if gpu_max_concurrent < 1:
+        raise ValueError("gpu_max_concurrent must be at least 1")
     if poll_seconds <= 0:
         raise ValueError("poll_seconds must be positive")
     if isinstance(config_path, (str, Path)):
@@ -453,9 +461,9 @@ def run_parallel_sweep(
         raise ValueError("runner command cannot be empty")
 
     queue: list[PendingCondition] = []
-    deferred_wandb: list[tuple[PendingCondition, int | None]] = []
     skipped = 0
     wandb_failures = 0
+    repairs = 0
     for item in pending:
         if not (resume and successful_match(item.run_dir, item.config)):
             queue.append(item)
@@ -467,16 +475,26 @@ def run_parallel_sweep(
             entity=wandb_entity,
             mode=wandb_mode,
         ):
-            deferred_wandb.append((item, 0))
+            repairs += 1
+            try:
+                log_wandb(
+                    item,
+                    return_code=0,
+                    project=wandb_project,
+                    entity=wandb_entity,
+                    mode=wandb_mode,
+                    group=wandb_group,
+                )
+                print(f"W&B UPLOADED {item.name}", flush=True)
+            except Exception as exc:
+                wandb_failures += 1
+                print(f"W&B logging failed for {item.name}: {exc}", file=sys.stderr, flush=True)
     if skipped:
         print(f"SKIP {skipped} matching successful condition(s)", flush=True)
-    if deferred_wandb:
-        print(
-            f"DEFER {len(deferred_wandb)} W&B repair(s) until training completes",
-            flush=True,
-        )
+    if repairs:
+        print(f"REPAIR {repairs} missing W&B upload(s) for resumed condition(s)", flush=True)
     active: list[ActiveCondition] = []
-    reserved: set[str] = set()
+    occupancy: dict[str, int] = {}
     failures = 0
     stop_launching = False
 
@@ -489,7 +507,9 @@ def run_parallel_sweep(
             selected_index: int | None = None
             gpu_index: str | None = None
             for index, candidate in enumerate(queue):
-                candidate_gpu = choose_gpu(candidate.config, states, reserved, gpu_min_free_mb)
+                candidate_gpu = choose_gpu(
+                    candidate.config, states, occupancy, gpu_min_free_mb, gpu_max_concurrent
+                )
                 if needs_gpu(candidate.config) and candidate_gpu is None:
                     continue
                 selected_index = index
@@ -501,7 +521,7 @@ def run_parallel_sweep(
             active_item = _start_condition(candidate, command_prefix=command_prefix, gpu_index=gpu_index)
             active.append(active_item)
             if gpu_index is not None:
-                reserved.add(gpu_index)
+                occupancy[gpu_index] = occupancy.get(gpu_index, 0) + 1
             print(f"RUN  {candidate.name} ({candidate.index + 1}/{len(pending)}) gpu={gpu_index or 'none'}", flush=True)
             launched = True
 
@@ -515,7 +535,7 @@ def run_parallel_sweep(
             item.stdout_handle.close()
             item.stderr_handle.close()
             if item.gpu_index is not None:
-                reserved.discard(item.gpu_index)
+                occupancy[item.gpu_index] = max(0, occupancy.get(item.gpu_index, 1) - 1)
             completed.append(item)
             if code:
                 failures += 1
@@ -525,7 +545,23 @@ def run_parallel_sweep(
             else:
                 print(f"DONE {item.pending.name}", flush=True)
             if wandb_project:
-                deferred_wandb.append((item.pending, code))
+                try:
+                    log_wandb(
+                        item.pending,
+                        return_code=code,
+                        project=wandb_project,
+                        entity=wandb_entity,
+                        mode=wandb_mode,
+                        group=wandb_group,
+                    )
+                    print(f"W&B UPLOADED {item.pending.name}", flush=True)
+                except Exception as exc:
+                    wandb_failures += 1
+                    print(
+                        f"W&B logging failed for {item.pending.name}: {exc}",
+                        file=sys.stderr,
+                        flush=True,
+                    )
         active = remaining
 
         if not launched and not completed:
@@ -540,31 +576,9 @@ def run_parallel_sweep(
     if stop_launching and queue:
         print(f"NOT RUN {len(queue)} condition(s) after failure", file=sys.stderr)
 
-    if wandb_project and deferred_wandb:
-        print(
-            f"TRAINING COMPLETE; uploading {len(deferred_wandb)} W&B run(s)",
-            flush=True,
-        )
-        for pending_item, return_code in deferred_wandb:
-            try:
-                log_wandb(
-                    pending_item,
-                    return_code=return_code,
-                    project=wandb_project,
-                    entity=wandb_entity,
-                    mode=wandb_mode,
-                    group=wandb_group,
-                )
-                print(f"W&B UPLOADED {pending_item.name}", flush=True)
-            except Exception as exc:
-                # Local results remain authoritative and will be retried by a
-                # resumed launcher, but the scheduler reports incomplete W&B.
-                wandb_failures += 1
-                print(
-                    f"W&B logging failed for {pending_item.name}: {exc}",
-                    file=sys.stderr,
-                    flush=True,
-                )
+    # Local results remain authoritative; any W&B upload failure above is
+    # retried by a resumed launcher via the missing-marker repair path, but
+    # the scheduler still reports incomplete W&B for this invocation.
     return 1 if failures or wandb_failures else 0
 
 
@@ -580,6 +594,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--runner-command", default=None, help="Override scalar runner command")
     parser.add_argument("--max-workers", type=int, default=1)
     parser.add_argument("--gpu-min-free-mb", type=int, default=0)
+    parser.add_argument(
+        "--gpu-max-concurrent",
+        type=int,
+        default=1,
+        help="Conditions allowed to share one GPU index concurrently (default 1, exclusive)",
+    )
     parser.add_argument("--poll-seconds", type=float, default=10.0)
     parser.add_argument("--wandb-project", help="Enable W&B logging for completed conditions")
     parser.add_argument("--wandb-entity")
@@ -601,6 +621,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         keep_going=args.keep_going,
         max_workers=args.max_workers,
         gpu_min_free_mb=args.gpu_min_free_mb,
+        gpu_max_concurrent=args.gpu_max_concurrent,
         poll_seconds=args.poll_seconds,
         wandb_project=args.wandb_project,
         wandb_entity=args.wandb_entity,
