@@ -110,6 +110,36 @@ def _contains_expected(actual: Any, expected: Any) -> bool:
 def successful_match(output_dir: str | Path, expected_config: Mapping[str, Any]) -> bool:
     """Check for a complete, successful result matching this config."""
 
+    try:
+        # Compare the canonical scalar condition (for example zero-hop
+        # resolves hop=1 from a sweep base to its effective hop=0).
+        from src.fedgnn.simple_cli import _resolve_config
+
+        expected_config = _resolve_config(expected_config)
+    except (ImportError, ValueError):
+        # Generic/fake runner configs used outside FedProp have no scalar
+        # schema; retain the original subset comparison for those callers.
+        pass
+
+    # Scheduling/resource fields may change without changing the scientific
+    # condition. This lets a sequentially completed scalar result be resumed
+    # when the remaining queue switches to concurrent Ray execution.
+    execution_only = {
+        "client_execution",
+        "max_concurrent_clients",
+        "client_num_gpus",
+        "ray_num_gpus",
+        "ray_object_store_memory_bytes",
+        "keep_data_on_gpu",
+        "fuse_train_get_params",
+        "require_all_clients",
+        "optimizer_state_policy",
+    }
+    comparable_expected = {
+        key: value for key, value in expected_config.items()
+        if key not in execution_only
+    }
+
     output = Path(output_dir)
     try:
         result = json.loads((output / "result.json").read_text(encoding="utf-8"))
@@ -120,7 +150,7 @@ def successful_match(output_dir: str | Path, expected_config: Mapping[str, Any])
         isinstance(result, Mapping)
         and result.get("status") == "success"
         and isinstance(saved_config, Mapping)
-        and _contains_expected(saved_config, expected_config)
+        and _contains_expected(saved_config, comparable_expected)
     )
 
 

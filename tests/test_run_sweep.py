@@ -1,8 +1,10 @@
 """Tests for the deliberately small sequential sweep wrapper."""
 
 import json
+import yaml
 
-from scripts.run_sweep import expand_sweep, run_sweep
+from scripts.run_sweep import expand_sweep, run_sweep, successful_match
+from src.fedgnn.simple_cli import _resolve_config
 
 
 def test_expand_sweep_is_cartesian_and_sorted_by_key():
@@ -49,6 +51,33 @@ def test_resume_skips_only_matching_success(tmp_path, monkeypatch):
     assert run_sweep(config_path, out, fedprop_command="fedprop") == 0
     assert len(calls) == 1
     assert "run_0002_seed-1" in calls[0][-1]
+
+
+def test_resume_uses_effective_zero_hop_and_ignores_execution_backend(tmp_path):
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    saved = _resolve_config(
+        {
+            "dataset": "Cora",
+            "method": "zero_hop_owned_only",
+            "hop": 1,
+            "num_clients": 10,
+            "client_execution": "sequential",
+        }
+    )
+    (run_dir / "config.yaml").write_text(yaml.safe_dump(saved))
+    (run_dir / "result.json").write_text('{"status": "success"}\n')
+    assert successful_match(
+        run_dir,
+        {
+            "dataset": "Cora",
+            "method": "zero_hop_owned_only",
+            "hop": 1,
+            "num_clients": 10,
+            "client_execution": "ray",
+            "max_concurrent_clients": 10,
+        },
+    )
 
 
 def test_failure_is_rerun_and_keep_going_controls_remaining_conditions(tmp_path, monkeypatch):

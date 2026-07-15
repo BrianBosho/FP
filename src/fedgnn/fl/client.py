@@ -215,32 +215,14 @@ class FLClient:
         self.struct_reg_lambda = cfg.get("struct_reg_lambda", 0.0)
         self.struct_reg_warmup_rounds = cfg.get("struct_reg_warmup_rounds", 0)
 
-        optimizer_type = cfg["optimizer"]
-        lr = cfg["lr"]
-        weight_decay = cfg["decay"]
-
-        if optimizer_type == "Adam":
-            self.optimizer = torch.optim.Adam(
-                self.model.parameters(), lr=lr, weight_decay=weight_decay
-            )
-        elif optimizer_type == "AdamW":
-            self.optimizer = torch.optim.AdamW(
-                self.model.parameters(), lr=lr, weight_decay=weight_decay
-            )
-        elif optimizer_type == "SGD":
-            momentum = cfg.get("momentum", 0)
-            if momentum > 0:
-                self.optimizer = torch.optim.SGD(
-                    self.model.parameters(), lr=lr, weight_decay=weight_decay,
-                    momentum=momentum
-                )
-            else:
-                self.optimizer = torch.optim.SGD(
-                    self.model.parameters(), lr=lr, weight_decay=weight_decay
-                )
-        else:
-            raise ValueError(f"Unknown optimizer type: {optimizer_type}")
-
+        self.optimizer_type = cfg["optimizer"]
+        self.optimizer_lr = cfg["lr"]
+        self.optimizer_weight_decay = cfg["decay"]
+        self.optimizer_momentum = cfg.get("momentum", 0)
+        self.optimizer_state_policy = str(
+            cfg.get("optimizer_state_policy", "persistent_per_client")
+        )
+        self.optimizer = self._build_optimizer()
 
         self.criterion = torch.nn.NLLLoss()
         self.writer = None
@@ -271,6 +253,34 @@ class FLClient:
             self.dataloader_seed = None if _dls is None else int(_dls)
         except (TypeError, ValueError):
             self.dataloader_seed = None
+
+    def _build_optimizer(self):
+        """Construct the configured optimizer for the current model parameters."""
+        if self.optimizer_type == "Adam":
+            self.optimizer = torch.optim.Adam(
+                self.model.parameters(), lr=self.optimizer_lr,
+                weight_decay=self.optimizer_weight_decay,
+            )
+        elif self.optimizer_type == "AdamW":
+            self.optimizer = torch.optim.AdamW(
+                self.model.parameters(), lr=self.optimizer_lr,
+                weight_decay=self.optimizer_weight_decay,
+            )
+        elif self.optimizer_type == "SGD":
+            if self.optimizer_momentum > 0:
+                self.optimizer = torch.optim.SGD(
+                    self.model.parameters(), lr=self.optimizer_lr,
+                    weight_decay=self.optimizer_weight_decay,
+                    momentum=self.optimizer_momentum,
+                )
+            else:
+                self.optimizer = torch.optim.SGD(
+                    self.model.parameters(), lr=self.optimizer_lr,
+                    weight_decay=self.optimizer_weight_decay,
+                )
+        else:
+            raise ValueError(f"Unknown optimizer type: {self.optimizer_type}")
+        return self.optimizer
 
     def _move_optimizer_state(self, device):
         """Move optimizer state tensors to the requested device."""
@@ -344,9 +354,20 @@ class FLClient:
         else:
             clear_memory_basic()
 
-    def train_client(self):
+    def train_client(self, current_global_epoch=None):
         # Move model/state to device. In mini-batch mode, keep graph data on CPU.
         self._move_for_compute(self.target_device)
+
+        # The compact reference loop creates a fresh optimizer for every
+        # client/round. Concurrent execution must preserve that behavior.
+        if self.optimizer_state_policy == "per_round_reset":
+            self.optimizer = self._build_optimizer()
+
+        round_offset = 0
+        if self.optimizer_state_policy == "per_round_reset":
+            if current_global_epoch is None:
+                raise ValueError("per_round_reset requires current_global_epoch")
+            round_offset = (int(current_global_epoch) + 1) * 1_000_003
 
         # C5: derive per-client training/dataloader seeds from their own
         # explicit streams (fallback: legacy experiment_seed already resolved
@@ -356,12 +377,12 @@ class FLClient:
         client_seed = (
             None
             if self.client_training_seed is None
-            else int(self.client_training_seed) + int(self.client_id)
+            else int(self.client_training_seed) + round_offset + int(self.client_id)
         )
         dataloader_seed = (
             None
             if self.dataloader_seed is None
-            else int(self.dataloader_seed) + int(self.client_id)
+            else int(self.dataloader_seed) + round_offset + int(self.client_id)
         )
 
         try:
@@ -420,7 +441,7 @@ class FLClient:
             self._clear_memory()
             return 0.0, 0.0, False
 
-    def train_and_get_params(self):
+    def train_and_get_params(self, current_global_epoch=None):
         """Train and return params in one Ray call, saving a round-trip.
 
         Enabled via fuse_train_get_params=true (default). Disable for large
@@ -428,7 +449,7 @@ class FLClient:
         would prevent streaming aggregation and stress GPU memory.
         Returns (val_loss, val_acc, success, params_dict | None).
         """
-        loss, val_acc, success = self.train_client()
+        loss, val_acc, success = self.train_client(current_global_epoch)
         if not success:
             return loss, val_acc, False, None
         return loss, val_acc, True, self.get_params()

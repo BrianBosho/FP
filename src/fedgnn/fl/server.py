@@ -62,7 +62,7 @@ class Server():
         # update the client params
         self.broadcast_params(-1, sync=True)
 
-    def _train_clients_batched(self, clients, batch_size):
+    def _train_clients_batched(self, clients, batch_size, current_global_epoch):
         """Train clients in batches to limit peak GPU memory usage"""
         import math
         all_results = []
@@ -77,7 +77,10 @@ class Server():
 
             # Train this batch of clients IN PARALLEL
             # The key is that we only submit batch_size tasks at once
-            batch_futures = [client.train_client.remote() for client in batch_clients]
+            batch_futures = [
+                client.train_client.remote(current_global_epoch)
+                for client in batch_clients
+            ]
             batch_results = ray.get(batch_futures)
             all_results.extend(batch_results)
 
@@ -202,16 +205,22 @@ class Server():
             except Exception:
                 pass
             print(f"Training clients in batches of {self.max_concurrent_clients} (total: {len(clients)})")
-            train_results = self._train_clients_batched(clients, self.max_concurrent_clients)
+            train_results = self._train_clients_batched(
+                clients, self.max_concurrent_clients, current_global_epoch
+            )
             prefetched_params = None
         elif fuse:
-            combined_futures = [c.train_and_get_params.remote() for c in clients]
+            combined_futures = [
+                c.train_and_get_params.remote(current_global_epoch) for c in clients
+            ]
             combined = ray.get(combined_futures)
             # combined[i] = (val_loss, val_acc, success, params_dict | None)
             train_results = [(r[0], r[1], r[2]) for r in combined]
             prefetched_params = [r[3] for r in combined]
         else:
-            train_futures = [c.train_client.remote() for c in clients]
+            train_futures = [
+                c.train_client.remote(current_global_epoch) for c in clients
+            ]
             train_results = ray.get(train_futures)
             prefetched_params = None
 

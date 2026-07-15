@@ -308,16 +308,12 @@ def _resolve_config(raw: Mapping[str, Any]) -> dict[str, Any]:
     optimizer_state_policy = str(
         config.get(
             "optimizer_state_policy",
-            "persistent_per_client" if client_execution == "ray" else "per_round_reset",
+            "per_round_reset",
         )
     )
-    expected_optimizer_policy = (
-        "persistent_per_client" if client_execution == "ray" else "per_round_reset"
-    )
-    if optimizer_state_policy != expected_optimizer_policy:
+    if optimizer_state_policy != "per_round_reset":
         raise ValueError(
-            f"{client_execution} execution requires "
-            f"optimizer_state_policy={expected_optimizer_policy!r}"
+            "the simple runner requires optimizer_state_policy='per_round_reset'"
         )
     max_concurrent = int(config.get("max_concurrent_clients", config["num_clients"]))
     if max_concurrent < 1 or max_concurrent > config["num_clients"]:

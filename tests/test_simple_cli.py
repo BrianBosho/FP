@@ -168,7 +168,7 @@ def test_multi_client_execution_defaults_to_concurrent_ray_and_is_explicit():
     )
     assert resolved["client_execution"] == "ray"
     assert resolved["max_concurrent_clients"] == 10
-    assert resolved["optimizer_state_policy"] == "persistent_per_client"
+    assert resolved["optimizer_state_policy"] == "per_round_reset"
     assert resolved["require_all_clients"] is True
 
     with pytest.raises(ValueError, match="between 1 and num_clients"):

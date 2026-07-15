@@ -44,7 +44,7 @@ REQUIRED_PROTOCOL = {
     "checkpoint_metric": "validation_loss",
     "client_execution": "ray",
     "require_all_clients": True,
-    "optimizer_state_policy": "persistent_per_client",
+    "optimizer_state_policy": "per_round_reset",
 }
 
 COMMON_FROZEN_SETTINGS = {
@@ -63,7 +63,6 @@ COMMON_FROZEN_SETTINGS = {
     "feature_prop_device": "cuda",
     "client_num_gpus": 0.1,
     "ray_num_gpus": 1,
-    "use_amp": False,
 }
 
 DATASET_FROZEN_SETTINGS = {

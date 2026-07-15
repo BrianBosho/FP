@@ -46,8 +46,9 @@ Pubmed launch all 10 clients concurrently as fractional-GPU Ray actors. The
 OGBN-Arxiv exception runs six clients at a time: this machine previously
 completed seven safely but failed at eight and above from host-memory pressure,
 so six is the overnight setting. Every round requires an update from every
-client; partial aggregation is an error. Optimizer state persists per client
-across federated rounds, matching the historical Ray protocol.
+client; partial aggregation is an error. Each client creates a fresh optimizer
+for every federated round, matching the completed reference-loop results; Ray
+changes scheduling only.
 
 Training has a 400-round ceiling and restores the lowest-validation-loss
 checkpoint. It stops when that loss has not improved for 30 rounds on
@@ -82,5 +83,5 @@ once before online mode. Override with `WANDB_MODE=offline` if needed. Monitor
 `scheduler.log` in the output directory; `scheduler.pid` and `scheduler.exit`
 record process state and final status. Set `PREFLIGHT_ONLY=1` to exercise all
 guards without launching experiments. The default W&B group is
-`tmlr-strict-l1-ray-480`, separating corrected concurrent runs from the earlier
-sequential attempt.
+`tmlr-strict-l1-resumed-480`, containing both completed reference-loop results
+and the concurrency-equivalent Ray continuation.

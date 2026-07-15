@@ -37,10 +37,9 @@ client_num_gpus: 0.1
 ray_num_gpus: 1
 ray_object_store_memory_bytes: 2147483648
 keep_data_on_gpu: true
-use_amp: false
 fuse_train_get_params: true
 require_all_clients: true
-optimizer_state_policy: persistent_per_client
+optimizer_state_policy: per_round_reset
 use_wandb: false
 wandb_mode: disabled
 

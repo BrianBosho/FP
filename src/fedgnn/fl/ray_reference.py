@@ -209,7 +209,7 @@ def run_ray_reference(
             "all_clients_simultaneous": max_concurrent == num_clients,
             "client_num_gpus": client_num_gpus,
             "ray_num_gpus": float(config.get("ray_num_gpus", 1 if target.type == "cuda" else 0)),
-            "optimizer_state_policy": "persistent_per_client",
+            "optimizer_state_policy": str(config.get("optimizer_state_policy")),
             "require_all_clients": bool(config.get("require_all_clients", False)),
             "actor_memory_initial": initial_memory,
             "actor_memory_final": final_memory,
@@ -221,7 +221,7 @@ def run_ray_reference(
                 "early_stopping_patience": patience,
                 "stopped_early": stopped_early,
                 "client_execution": "ray",
-                "optimizer_state_policy": "persistent_per_client",
+                "optimizer_state_policy": str(config.get("optimizer_state_policy")),
             }
         )
         return {
