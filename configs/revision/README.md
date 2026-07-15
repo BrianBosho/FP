@@ -41,6 +41,14 @@ FedAvg, best-validation-loss checkpoint restoration, explicit operator parameter
 and explicit seed expansion. The Arxiv five-seed limit is deliberate and must
 be reported as `n=5` unless a resource pilot justifies expanding it.
 
+Client execution is also part of the frozen protocol. Cora, Citeseer, and
+Pubmed launch all 10 clients concurrently as fractional-GPU Ray actors. The
+OGBN-Arxiv exception runs six clients at a time: this machine previously
+completed seven safely but failed at eight and above from host-memory pressure,
+so six is the overnight setting. Every round requires an update from every
+client; partial aggregation is an error. Optimizer state persists per client
+across federated rounds, matching the historical Ray protocol.
+
 Training has a 400-round ceiling and restores the lowest-validation-loss
 checkpoint. It stops when that loss has not improved for 30 rounds on
 Cora/Citeseer/Pubmed or 15 rounds on OGBN-Arxiv. Every result records requested
@@ -52,10 +60,9 @@ matrix-free Chebyshev approximation to that heat-kernel action. The effective
 backend is saved in each resolved config and result; no client may silently
 switch to a first-order operator because of graph size.
 
-The configs currently set W&B off because the simple runner intentionally does
-not import or initialize W&B. A launcher may add optional W&B logging only after
-the run-level logging contract has been verified; these YAMLs must not be
-treated as W&B-tracked evidence in their current form.
+The configs keep W&B out of the scientific core. The overnight launcher uploads
+the resolved config, validation history, and final result/provenance fields to
+one W&B run per condition. Local files remain authoritative.
 
 ## Complete resumable launcher
 
@@ -74,4 +81,6 @@ The default output is `$FEDPROP_HOME/revision_full_480` (falling back to
 once before online mode. Override with `WANDB_MODE=offline` if needed. Monitor
 `scheduler.log` in the output directory; `scheduler.pid` and `scheduler.exit`
 record process state and final status. Set `PREFLIGHT_ONLY=1` to exercise all
-guards without launching experiments.
+guards without launching experiments. The default W&B group is
+`tmlr-strict-l1-ray-480`, separating corrected concurrent runs from the earlier
+sequential attempt.

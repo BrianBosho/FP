@@ -4,14 +4,14 @@
 
 ## Current behavior
 
-The small reference command (`fedprop` / `python -m src.fedgnn.simple_cli`)
-does not import W&B. It forces `use_wandb: false` and `wandb_mode: disabled`
-in its resolved config, so a simple run remains usable on a machine without
-the W&B package or credentials. Its source-of-truth files are still
-`config.yaml`, `metrics.csv`, and `result.json`.
+The scalar command (`fedprop` / `python -m src.fedgnn.simple_cli`) does not
+import W&B. It forces `use_wandb: false` and `wandb_mode: disabled`, so a simple
+run remains usable without W&B credentials. Multi-client runs use Ray actors
+by default, but that execution detail is independent of observability. Its
+source-of-truth files remain `config.yaml`, `metrics.csv`, and `result.json`.
 
-The legacy Ray path (`src.fedgnn.fl.run` and
-`src.fedgnn.experiments.run_experiments`) supports W&B. Merged configs normally
+The legacy platform path (`src.fedgnn.fl.run` and
+`src.fedgnn.experiments.run_experiments`) also supports W&B. Merged configs normally
 inherit `use_wandb: false` from `conf/base.yaml`, while direct programmatic
 calls retain a backwards-compatible `use_wandb=True`/online fallback when the
 key is absent. An explicit config with `use_wandb: true` creates one run per
@@ -103,15 +103,13 @@ provenance/hash fields written by the runner.
 
 ## Scope and limitations
 
-The older `experiments/scheduler/` implementation is not used by this
-launcher. It targets the historical Ray platform and contains machine-specific
-paths; this wrapper is path-independent and delegates to the existing scalar
-command. It deliberately does not add a queue database, retry policy, model
-resource predictor, or training-loop instrumentation.
+The older `experiments/scheduler/` implementation is not used by this launcher.
+It contains machine-specific paths; this wrapper is path-independent and
+delegates to the scalar command. It deliberately does not add a queue database,
+retry policy, or model resource predictor.
 
-The scheduler reserves one GPU per process based on point-in-time free memory
-(so a one-GPU host runs one CUDA job at a time by default). It cannot predict a
-run's future peak or split one process across devices. A CUDA condition waits
-while no eligible device is free, so check the requested device and threshold
-before leaving a long unattended queue. Results should be audited from the
-local `result.json`/`config.yaml` files before publication.
+The scheduler reserves one GPU per scalar condition. Within that process Ray
+runs all ten Planetoid clients concurrently (six at a time for OGBN-Arxiv).
+It cannot predict a run's future peak or split one condition across devices.
+A CUDA condition waits while no eligible device is free. Results should be
+audited from local `result.json`/`config.yaml` files before publication.

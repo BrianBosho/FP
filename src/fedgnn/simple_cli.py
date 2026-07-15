@@ -4,8 +4,9 @@ Usage::
 
     fedprop --config configs/simple/cora.yaml --output runs/cora_zero_hop
 
-This path deliberately avoids Ray, W&B, studies, run IDs, and the run store.
-It is the small reference path used for smoke tests and later parity checks.
+This path avoids W&B, studies, run IDs, and the run store. Multi-client runs
+use Ray actors by default; ``client_execution: sequential`` remains available
+as an explicit reference/debugging mode.
 """
 
 from __future__ import annotations
@@ -76,6 +77,17 @@ _SIMPLE_ALLOWED_KEYS = frozenset(
         "feature_prop_relative_tolerance",
         "feature_prop_init_strategy",
         "fp_max_concurrent",
+        "client_execution",
+        "max_concurrent_clients",
+        "client_num_gpus",
+        "ray_num_gpus",
+        "ray_include_dashboard",
+        "ray_object_store_memory_bytes",
+        "keep_data_on_gpu",
+        "use_amp",
+        "fuse_train_get_params",
+        "require_all_clients",
+        "optimizer_state_policy",
         "diffusion_t",
         "diffusion_backend",
         "chebyshev_t",
@@ -285,6 +297,39 @@ def _resolve_config(raw: Mapping[str, Any]) -> dict[str, Any]:
             ),
         }
     )
+    client_execution = str(
+        config.get(
+            "client_execution",
+            "ray" if config["num_clients"] > 1 else "sequential",
+        )
+    ).lower()
+    if client_execution not in {"ray", "sequential"}:
+        raise ValueError("client_execution must be 'ray' or 'sequential'")
+    optimizer_state_policy = str(
+        config.get(
+            "optimizer_state_policy",
+            "persistent_per_client" if client_execution == "ray" else "per_round_reset",
+        )
+    )
+    expected_optimizer_policy = (
+        "persistent_per_client" if client_execution == "ray" else "per_round_reset"
+    )
+    if optimizer_state_policy != expected_optimizer_policy:
+        raise ValueError(
+            f"{client_execution} execution requires "
+            f"optimizer_state_policy={expected_optimizer_policy!r}"
+        )
+    max_concurrent = int(config.get("max_concurrent_clients", config["num_clients"]))
+    if max_concurrent < 1 or max_concurrent > config["num_clients"]:
+        raise ValueError("max_concurrent_clients must be between 1 and num_clients")
+    config.update(
+        {
+            "client_execution": client_execution,
+            "max_concurrent_clients": max_concurrent,
+            "optimizer_state_policy": optimizer_state_policy,
+            "require_all_clients": _as_bool(config.get("require_all_clients", True)),
+        }
+    )
     if early_stopping_patience is not None:
         config["early_stopping_patience"] = early_stopping_patience
 
@@ -376,14 +421,27 @@ def run_experiment(config: Mapping[str, Any], output_dir: str | Path) -> dict[st
                     or resolved["force_chebyshev_for_large_graphs"]
                 ),
             }
-        result = run_reference(
-            data,
-            clients,
-            resolved,
-            dataset_name=dataset_name,
-            model_type=resolved["model_type"],
-            device=device,
-        )
+        if resolved["client_execution"] == "ray":
+            from src.fedgnn.fl.ray_reference import run_ray_reference
+
+            result = run_ray_reference(
+                data,
+                clients,
+                dataset,
+                resolved,
+                dataset_name=dataset_name,
+                model_type=resolved["model_type"],
+                device=device,
+            )
+        else:
+            result = run_reference(
+                data,
+                clients,
+                resolved,
+                dataset_name=dataset_name,
+                model_type=resolved["model_type"],
+                device=device,
+            )
         for row in result.get("rounds", []):
             output.append_metrics(
                 _json_safe(
@@ -391,7 +449,8 @@ def run_experiment(config: Mapping[str, Any], output_dir: str | Path) -> dict[st
                         "round": row.get("round"),
                         "validation_loss": row.get("validation_loss"),
                         "validation_accuracy": row.get("validation_accuracy"),
-                        "test_accuracy": row.get("test_accuracy"),
+                        # Test labels are touched only after checkpoint
+                        # selection; per-round files contain validation only.
                     }
                 )
             )
@@ -455,7 +514,7 @@ def _apply_analysis_baseline(clients: list[Any], baseline: str) -> list[Any]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Run one FedProp experiment without Ray")
+    parser = argparse.ArgumentParser(description="Run one scalar FedProp experiment")
     parser.add_argument("--config", required=True, help="Scalar YAML experiment configuration")
     parser.add_argument("--output", required=True, help="Output directory for this run")
     args = parser.parse_args(argv)

@@ -18,10 +18,10 @@ LOG="$OUT/scheduler.log"
 WANDB_PROJECT="${WANDB_PROJECT:-fedprop-tmlr-revision}"
 WANDB_ENTITY="${WANDB_ENTITY:-bosho}"
 WANDB_MODE="${WANDB_MODE:-online}"
-WANDB_GROUP="${WANDB_GROUP:-tmlr-strict-l1-full-480}"
-MAX_WORKERS="${MAX_WORKERS:-2}"
+WANDB_GROUP="${WANDB_GROUP:-tmlr-strict-l1-ray-480}"
+MAX_WORKERS="${MAX_WORKERS:-1}"
 GPU_MIN_FREE_MB="${GPU_MIN_FREE_MB:-8192}"
-POLL_SECONDS="${POLL_SECONDS:-30}"
+POLL_SECONDS="${POLL_SECONDS:-2}"
 RUN_TESTS="${RUN_TESTS:-1}"
 PREFLIGHT_ONLY="${PREFLIGHT_ONLY:-0}"
 ALLOW_DIRTY="${ALLOW_DIRTY:-0}"
@@ -130,7 +130,7 @@ if [[ "$PREFLIGHT_ONLY" == "1" ]]; then
   exit 0
 fi
 
-printf '[%s] launching 480 resumable conditions\n' "$(date --iso-8601=seconds)"
+printf '[%s] launching 480 resumable conditions with Ray client concurrency\n' "$(date --iso-8601=seconds)"
 "$PY" -u scripts/run_sweep_parallel.py \
   --config "${CONFIGS[@]}" \
   --output "$OUT" \

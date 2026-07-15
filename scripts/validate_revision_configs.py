@@ -42,6 +42,9 @@ REQUIRED_PROTOCOL = {
     "aggregation": "fedavg_weighted",
     "evaluation_checkpoint": "best_validation",
     "checkpoint_metric": "validation_loss",
+    "client_execution": "ray",
+    "require_all_clients": True,
+    "optimizer_state_policy": "persistent_per_client",
 }
 
 COMMON_FROZEN_SETTINGS = {
@@ -58,6 +61,9 @@ COMMON_FROZEN_SETTINGS = {
     "feature_prop_init_strategy": "zero",
     "device": "cuda",
     "feature_prop_device": "cuda",
+    "client_num_gpus": 0.1,
+    "ray_num_gpus": 1,
+    "use_amp": False,
 }
 
 DATASET_FROZEN_SETTINGS = {
@@ -67,6 +73,8 @@ DATASET_FROZEN_SETTINGS = {
         "force_chebyshev_for_large_graphs": False,
         "diffusion_backend": "taylor",
         "early_stopping_patience": 30,
+        "max_concurrent_clients": 10,
+        "keep_data_on_gpu": True,
         "architecture": {
             "hidden_dim": 16, "num_layers": 2, "dropout": 0.5,
             "normalization": "none",
@@ -78,6 +86,8 @@ DATASET_FROZEN_SETTINGS = {
         "force_chebyshev_for_large_graphs": False,
         "diffusion_backend": "taylor",
         "early_stopping_patience": 30,
+        "max_concurrent_clients": 10,
+        "keep_data_on_gpu": True,
         "architecture": {
             "hidden_dim": 16, "num_layers": 2, "dropout": 0.5,
             "normalization": "none",
@@ -89,6 +99,8 @@ DATASET_FROZEN_SETTINGS = {
         "force_chebyshev_for_large_graphs": False,
         "diffusion_backend": "taylor",
         "early_stopping_patience": 30,
+        "max_concurrent_clients": 10,
+        "keep_data_on_gpu": True,
         "architecture": {
             "hidden_dim": 16, "num_layers": 2, "dropout": 0.5,
             "normalization": "none",
@@ -100,6 +112,8 @@ DATASET_FROZEN_SETTINGS = {
         "force_chebyshev_for_large_graphs": False,
         "diffusion_backend": "chebyshev",
         "early_stopping_patience": 15,
+        "max_concurrent_clients": 6,
+        "keep_data_on_gpu": False,
         "architecture": {
             "hidden_dim": 256, "num_layers": 3, "dropout": 0.5,
             "normalization": "batch",
@@ -162,6 +176,7 @@ def validate_config(path: str | Path) -> dict[str, Any]:
             for key in (
                 "optimizer", "lr", "force_chebyshev_for_large_graphs",
                 "diffusion_backend", "early_stopping_patience",
+                "max_concurrent_clients", "keep_data_on_gpu",
             ):
                 expected = dataset_settings[key]
                 if condition.get(key) != expected:

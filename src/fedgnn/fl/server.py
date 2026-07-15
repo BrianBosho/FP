@@ -230,6 +230,16 @@ class Server():
         if len(active_clients) < len(clients):
             print(f"[Server] Aggregating {len(active_clients)}/{len(clients)} clients")
 
+        if bool(self.cfg.get("require_all_clients", False)) and len(active_clients) != len(clients):
+            failed = [
+                index for index, result in enumerate(train_results)
+                if not (result[2] if len(result) > 2 else True)
+            ]
+            raise RuntimeError(
+                "Strict federated round failed: expected updates from all "
+                f"{len(clients)} clients, but clients {failed} failed"
+            )
+
         if not active_clients:
             print("[Server] All clients failed this round; skipping aggregation")
             return train_results, 0.0, float('inf')
