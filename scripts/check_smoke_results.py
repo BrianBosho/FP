@@ -59,10 +59,20 @@ def check_smoke(root: str | Path, *, expected_count: int = 6, marker: str | Path
             raise RuntimeError(f"{run_dir}: missing Ray execution metadata")
         if int(execution.get("num_clients", 0)) != 10:
             raise RuntimeError(f"{run_dir}: expected 10 clients, got {execution.get('num_clients')!r}")
+        if int(execution.get("max_concurrent_clients", 0)) != 10:
+            raise RuntimeError(
+                f"{run_dir}: expected max_concurrent_clients=10, "
+                f"got {execution.get('max_concurrent_clients')!r}"
+            )
         if not bool(execution.get("all_clients_simultaneous")):
             raise RuntimeError(f"{run_dir}: Ray did not report all clients simultaneous")
         if execution.get("backend") != "ray":
             raise RuntimeError(f"{run_dir}: execution backend is not Ray")
+        actor_memory = execution.get("actor_memory_final") or []
+        if len(actor_memory) != 10:
+            raise RuntimeError(f"{run_dir}: expected final memory stats for 10 actors, got {len(actor_memory)}")
+        if not all(float(item.get("peak_gpu_mb") or 0.0) > 0.0 for item in actor_memory):
+            raise RuntimeError(f"{run_dir}: at least one Ray client reported no CUDA allocation")
         if not isinstance(metrics.get("rounds"), list) or not metrics["rounds"]:
             raise RuntimeError(f"{run_dir}: no per-round metrics recorded")
         for log_name in ("process.stdout.log", "process.stderr.log"):

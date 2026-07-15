@@ -60,8 +60,18 @@ def check_store(root: str | Path, *, expected_count: int, marker: str | Path | N
             raise RuntimeError(f"{run_dir}: result did not record CUDA execution")
         if execution.get("backend") != "ray":
             raise RuntimeError(f"{run_dir}: execution backend is not Ray")
-        if not execution.get("num_clients"):
+        num_clients = int(execution.get("num_clients") or 0)
+        if num_clients <= 0:
             raise RuntimeError(f"{run_dir}: missing client-count execution metadata")
+        if int(execution.get("max_concurrent_clients") or 0) > num_clients:
+            raise RuntimeError(f"{run_dir}: max_concurrent_clients exceeds client count")
+        actor_memory = execution.get("actor_memory_final") or []
+        if len(actor_memory) != num_clients:
+            raise RuntimeError(
+                f"{run_dir}: expected memory stats for {num_clients} actors, got {len(actor_memory)}"
+            )
+        if not all(float(item.get("peak_gpu_mb") or 0.0) > 0.0 for item in actor_memory):
+            raise RuntimeError(f"{run_dir}: at least one Ray client reported no CUDA allocation")
         if not isinstance(metrics.get("rounds"), list) or not metrics["rounds"]:
             raise RuntimeError(f"{run_dir}: no per-round metrics recorded")
         for log_name in ("process.stdout.log", "process.stderr.log"):
@@ -76,7 +86,7 @@ def check_store(root: str | Path, *, expected_count: int, marker: str | Path | N
                 "run": run_dir.name,
                 "method": method,
                 "device": metadata.get("device"),
-                "num_clients": execution.get("num_clients"),
+                "num_clients": num_clients,
                 "all_clients_simultaneous": execution.get("all_clients_simultaneous"),
                 "rounds_executed": metrics.get("rounds_executed"),
             }
