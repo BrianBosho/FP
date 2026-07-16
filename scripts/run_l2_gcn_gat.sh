@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Run the L=2 GCN/GAT panels.  Use "smoke" first, then "full" overnight.
-# "all" performs both in that order.  A full run never reruns a passed smoke.
+# Run the L=2 GCN/GAT panels. Use "gat" to launch only the GAT panel after
+# an earlier combined launch stopped at the GCN completion gate.
 
 set -Eeuo pipefail
 
@@ -9,8 +9,8 @@ cd "$ROOT"
 
 MODE="${1:-all}"
 case "$MODE" in
-  smoke|full|all) ;;
-  *) echo "usage: $0 [smoke|full|all]" >&2; exit 2 ;;
+  smoke|gcn|gat|full|all) ;;
+  *) echo "usage: $0 [smoke|gcn|gat|full|all]" >&2; exit 2 ;;
 esac
 
 PYTHON_BIN="${PYTHON_BIN:-/home/bosho/.conda/envs/fedgnn/bin/python}"
@@ -157,12 +157,18 @@ if [[ "$MODE" == "smoke" || "$MODE" == "all" ]]; then
     --output "$SMOKE_GAT_ROOT" --expected-count 6 --marker "$SMOKE_GAT_ROOT/.smoke_passed.json"
 fi
 
-if [[ "$MODE" == "full" || "$MODE" == "all" ]]; then
+if [[ "$MODE" == "gcn" || "$MODE" == "gat" || "$MODE" == "full" || "$MODE" == "all" ]]; then
   if [[ "$REQUIRE_SMOKE" == "1" ]]; then
     [[ -f "$SMOKE_GCN_ROOT/.smoke_passed.json" ]] || { echo "ERROR: GCN smoke marker missing; run '$0 smoke' first" >&2; exit 4; }
     [[ -f "$SMOKE_GAT_ROOT/.smoke_passed.json" ]] || { echo "ERROR: GAT smoke marker missing; run '$0 smoke' first" >&2; exit 4; }
   fi
+fi
+
+if [[ "$MODE" == "gcn" || "$MODE" == "full" || "$MODE" == "all" ]]; then
   run_sweep "L=2 GCN full panel" "$STORE_ROOT/l2_gcn" 480 "$STORE_ROOT/l2_gcn/.complete.json" "l2-gcn-client-macro-v1" "${GCN_CONFIGS[@]}"
+fi
+
+if [[ "$MODE" == "gat" || "$MODE" == "full" || "$MODE" == "all" ]]; then
   run_sweep "L=2 GAT full panel" "$STORE_ROOT/gat_l2" 420 "$STORE_ROOT/gat_l2/.complete.json" "gat-l2-client-macro-v1" "${GAT_CONFIGS[@]}"
 fi
 
