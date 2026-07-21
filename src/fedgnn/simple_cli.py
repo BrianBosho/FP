@@ -479,6 +479,21 @@ def run_experiment(config: Mapping[str, Any], output_dir: str | Path) -> dict[st
             )
         for row in result.get("client_metrics", []):
             output.append_client_metrics(_json_safe(row))
+        result_metadata = _json_safe(result.get("metadata", {}))
+        # Keep execution semantics explicit for both backends.  Ray supplies
+        # richer actor memory telemetry; the in-process path records the same
+        # scheduling contract without inventing actor statistics.
+        execution = result_metadata.setdefault("execution", {})
+        execution.update({
+            "backend": resolved["client_execution"],
+            "client_execution": resolved["client_execution"],
+            "num_clients": int(resolved["num_clients"]),
+            "max_concurrent_clients": int(resolved["max_concurrent_clients"]),
+            "all_clients_simultaneous": (
+                resolved["client_execution"] == "ray"
+                and int(resolved["max_concurrent_clients"]) == int(resolved["num_clients"])
+            ),
+        })
         record = {
             "status": "success",
             "error": None,
@@ -488,7 +503,7 @@ def run_experiment(config: Mapping[str, Any], output_dir: str | Path) -> dict[st
             "seed_bundle": resolved["seed_bundle"],
             # Keep provenance and compute information easy to discover without
             # removing the complete reference-loop result under ``metrics``.
-            "metadata": _json_safe(result.get("metadata", {})),
+            "metadata": result_metadata,
             "metrics": _json_safe(result),
         }
         if propagation_contract is not None:

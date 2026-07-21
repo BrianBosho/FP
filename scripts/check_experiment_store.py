@@ -105,32 +105,48 @@ def check_store(root: str | Path, *, expected_count: int, marker: str | Path | N
         method = str(record.get("method"))
         methods[method] += 1
         metrics = record.get("metrics") or {}
-        metadata = metrics.get("metadata") or record.get("metadata") or {}
+        metadata = dict(metrics.get("metadata") or {})
+        record_metadata = record.get("metadata") or {}
+        if isinstance(record_metadata, dict):
+            metadata.update(record_metadata)
+            if isinstance(record_metadata.get("execution"), dict):
+                execution_metadata = dict(metadata.get("execution") or {})
+                execution_metadata.update(record_metadata["execution"])
+                metadata["execution"] = execution_metadata
         execution = metadata.get("execution") or {}
         if metadata.get("device") != "cuda":
             raise RuntimeError(f"{run_dir}: result did not record CUDA execution")
-        if execution.get("backend") != "ray":
-            raise RuntimeError(f"{run_dir}: execution backend is not Ray")
+        backend = str(execution.get("backend") or "")
+        if backend not in {"ray", "sequential"}:
+            raise RuntimeError(f"{run_dir}: unknown execution backend {backend!r}")
         num_clients = int(execution.get("num_clients") or 0)
         if num_clients <= 0:
             raise RuntimeError(f"{run_dir}: missing client-count execution metadata")
         if int(execution.get("max_concurrent_clients") or 0) > num_clients:
             raise RuntimeError(f"{run_dir}: max_concurrent_clients exceeds client count")
-        expected_concurrent = 6 if str(record.get("dataset")).lower() == "ogbn-arxiv" else num_clients
-        if int(execution.get("max_concurrent_clients") or 0) != expected_concurrent:
+        expected_concurrent = (
+            1
+            if backend == "sequential"
+            else (6 if str(record.get("dataset")).lower() == "ogbn-arxiv" else num_clients)
+        )
+        actual_concurrent = int(execution.get("max_concurrent_clients") or 0)
+        if actual_concurrent < 1:
+            raise RuntimeError(f"{run_dir}: missing max_concurrent_clients execution metadata")
+        if actual_concurrent != expected_concurrent:
             raise RuntimeError(
                 f"{run_dir}: expected max_concurrent_clients={expected_concurrent}, "
-                f"got {execution.get('max_concurrent_clients')!r}"
+                f"got {actual_concurrent!r}"
             )
         if bool(execution.get("all_clients_simultaneous")) != (expected_concurrent == num_clients):
             raise RuntimeError(f"{run_dir}: all_clients_simultaneous metadata is inconsistent")
         actor_memory = execution.get("actor_memory_final") or []
-        if len(actor_memory) != num_clients:
-            raise RuntimeError(
-                f"{run_dir}: expected memory stats for {num_clients} actors, got {len(actor_memory)}"
-            )
-        if not all(float(item.get("peak_gpu_mb") or 0.0) > 0.0 for item in actor_memory):
-            raise RuntimeError(f"{run_dir}: at least one Ray client reported no CUDA allocation")
+        if backend == "ray":
+            if len(actor_memory) != num_clients:
+                raise RuntimeError(
+                    f"{run_dir}: expected memory stats for {num_clients} actors, got {len(actor_memory)}"
+                )
+            if not all(float(item.get("peak_gpu_mb") or 0.0) > 0.0 for item in actor_memory):
+                raise RuntimeError(f"{run_dir}: at least one Ray client reported no CUDA allocation")
         if not isinstance(metrics.get("rounds"), list) or not metrics["rounds"]:
             raise RuntimeError(f"{run_dir}: no per-round metrics recorded")
         client_record_count = _check_recovery_bundle(run_dir, metrics)

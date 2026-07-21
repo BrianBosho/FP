@@ -34,7 +34,6 @@ REQUIRED_PROTOCOL = {
     "evaluation_checkpoint": "best_validation",
     "checkpoint_metric": "validation_loss",
     "checkpoint_surface": "client_macro",
-    "client_execution": "ray",
     "require_all_clients": True,
     "optimizer_state_policy": "per_round_reset",
 }
@@ -145,7 +144,13 @@ def validate_config(path: str | Path) -> dict[str, Any]:
                     f"{source}: condition {index} violates {dataset} {key}={expected!r}; "
                     f"got {item.get(key)!r}"
                 )
-        expected_clients = 6 if dataset == "ogbn-arxiv" else 10
+        expected_execution = "sequential" if dataset == "ogbn-arxiv" else "ray"
+        if item.get("client_execution") != expected_execution:
+            raise ValueError(
+                f"{source}: {dataset} must use client_execution={expected_execution!r}; "
+                f"got {item.get('client_execution')!r}"
+            )
+        expected_clients = 1 if expected_execution == "sequential" else 10
         if int(item.get("max_concurrent_clients", -1)) != expected_clients:
             raise ValueError(
                 f"{source}: {dataset} must use max_concurrent_clients={expected_clients}; "

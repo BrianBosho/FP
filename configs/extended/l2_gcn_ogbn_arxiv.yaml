@@ -1,7 +1,9 @@
 # L=2 GCN closure panel for OGBN-Arxiv.
 # 2 beta values x 6 methods x 5 paired seeds = 60 conditions.
-# max_concurrent_clients=6 is the initial large-graph safety cap; the pilot
-# must pass before any attempt to raise it.
+# OGBN-Arxiv clients are kept as ten logical federated clients, but are trained
+# sequentially in-process.  Ten Ray actors each retaining a 3-layer, 256-wide
+# model exceed the available GPU memory; this execution-only choice preserves
+# the scientific condition while avoiding actor-residency OOMs.
 dataset: ogbn-arxiv
 model: GCN
 num_clients: 10
@@ -33,8 +35,8 @@ force_chebyshev_for_large_graphs: false
 
 device: cuda
 feature_prop_device: cuda
-client_execution: ray
-max_concurrent_clients: 6
+client_execution: sequential
+max_concurrent_clients: 1
 client_num_gpus: 0.1
 ray_num_gpus: 1
 ray_object_store_memory_bytes: 4294967296
