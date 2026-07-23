@@ -1,8 +1,9 @@
-"""Validate L=2 GCN/GAT sweep configs without loading datasets.
+"""Validate extended GCN/GAT sweep configs without loading datasets.
 
 This validator intentionally lives beside, rather than changing, the frozen
-strict-L1 revision validator.  It checks the common scientific contract and
-the model-specific architecture for the extended L=2/GAT panels.
+strict-L1 revision validator. It checks the common scientific contract and
+model-specific architecture. The default remains L=2; ``--allowed-hops`` and
+``--seeds`` support deliberately paired multi-hop panels.
 """
 
 from __future__ import annotations
@@ -26,7 +27,6 @@ from src.fedgnn.simple_cli import _resolve_config
 
 REQUIRED_PROTOCOL = {
     "num_clients": 10,
-    "hop": 2,
     "use_pe": False,
     "partition_label_policy": "all_nodes",
     "fulltraining_flag": False,
@@ -78,7 +78,12 @@ def _same(actual: Any, expected: Any) -> bool:
     return actual == expected
 
 
-def validate_config(path: str | Path) -> dict[str, Any]:
+def validate_config(
+    path: str | Path,
+    *,
+    allowed_hops: Sequence[int] = (2,),
+    expected_seeds: Sequence[int] | None = None,
+) -> dict[str, Any]:
     source = Path(path)
     is_smoke = "smoke" in source.stem
     raw = yaml.safe_load(source.read_text(encoding="utf-8")) or {}
@@ -100,6 +105,12 @@ def validate_config(path: str | Path) -> dict[str, Any]:
     model = next(iter(models))
 
     for index, item in enumerate(conditions, start=1):
+        hop = int(item.get("hop", -1))
+        if hop not in allowed_hops:
+            raise ValueError(
+                f"{source}: condition {index} has hop={hop}; "
+                f"allowed hops are {list(allowed_hops)}"
+            )
         for key, expected in REQUIRED_PROTOCOL.items():
             if not _same(item.get(key), expected):
                 raise ValueError(
@@ -177,13 +188,20 @@ def validate_config(path: str | Path) -> dict[str, Any]:
         # and unknown simple-run keys after sweep expansion.
         _resolve_config(item)
 
+    seeds = sorted({int(item["experiment_seed"]) for item in conditions})
+    if expected_seeds is not None and seeds != sorted(expected_seeds):
+        raise ValueError(
+            f"{source}: expected seeds {sorted(expected_seeds)}, got {seeds}"
+        )
+
     return {
         "config": str(source),
         "model": model,
         "datasets": sorted({str(item["dataset"]) for item in conditions}),
         "conditions": len(conditions),
         "methods": sorted(methods),
-        "seeds": sorted({int(item["experiment_seed"]) for item in conditions}),
+        "hops": sorted({int(item["hop"]) for item in conditions}),
+        "seeds": seeds,
         "betas": sorted({float(item["beta"]) for item in conditions}, reverse=True),
     }
 
@@ -191,15 +209,41 @@ def validate_config(path: str | Path) -> dict[str, Any]:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("configs", nargs="+", type=Path)
+    parser.add_argument(
+        "--allowed-hops",
+        default="2",
+        help="Comma-separated allowed hop values (default: 2)",
+    )
+    parser.add_argument(
+        "--seeds",
+        help="Require this exact comma-separated experiment-seed set",
+    )
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
-    reports = [validate_config(path) for path in args.configs]
+    allowed_hops = tuple(
+        int(value.strip()) for value in args.allowed_hops.split(",") if value.strip()
+    )
+    expected_seeds = (
+        tuple(int(value.strip()) for value in args.seeds.split(",") if value.strip())
+        if args.seeds is not None
+        else None
+    )
+    if not allowed_hops:
+        parser.error("--allowed-hops must contain at least one integer")
+    reports = [
+        validate_config(
+            path,
+            allowed_hops=allowed_hops,
+            expected_seeds=expected_seeds,
+        )
+        for path in args.configs
+    ]
     if args.json:
         print(json.dumps(reports, indent=2, sort_keys=True))
     else:
         for report in reports:
             print(
-                f"OK {report['config']} [{report['model']} L=2]: "
+                f"OK {report['config']} [{report['model']} hops={report['hops']}]: "
                 f"{report['conditions']} condition(s), "
                 f"datasets={','.join(report['datasets'])}, "
                 f"seeds={len(report['seeds'])}, betas={report['betas']}"
