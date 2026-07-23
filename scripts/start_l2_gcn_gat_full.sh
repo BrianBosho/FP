@@ -6,13 +6,13 @@ set -Eeuo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-MODE="${1:-full}"
+MODE="${1:-all}"
 case "$MODE" in
-  gcn|gat|full) ;;
-  *) echo "usage: $0 [gcn|gat|full]" >&2; exit 2 ;;
+  gcn|gat|full|all) ;;
+  *) echo "usage: $0 [gcn|gat|full|all]" >&2; exit 2 ;;
 esac
 
-STORE_ROOT="${STORE_ROOT:-/home/bosho/lab/experiment_store/fedprop/l2_gcn_gat_client_macro_v1}"
+STORE_ROOT="${STORE_ROOT:-/home/bosho/lab/experiment_store/fedprop/l2_gcn_gat_all_nodes_v2}"
 LOG_FILE="$STORE_ROOT/${MODE}_launcher.log"
 PID_FILE="$STORE_ROOT/${MODE}_launcher.pid"
 
@@ -37,7 +37,7 @@ nohup env \
   STORE_ROOT="$STORE_ROOT" \
   WANDB_UPLOAD=1 \
   WANDB_MODE=online \
-  WANDB_PROJECT=fedprop-tmlr-l2-gat-client-macro-v1 \
+  WANDB_PROJECT=fedprop-tmlr-l2-all-nodes-v2 \
   WANDB_ENTITY=bosho \
   MAX_WORKERS="$MAX_WORKERS" \
   GPU_MAX_CONCURRENT="$GPU_MAX_CONCURRENT" \

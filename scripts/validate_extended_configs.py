@@ -28,7 +28,7 @@ REQUIRED_PROTOCOL = {
     "num_clients": 10,
     "hop": 2,
     "use_pe": False,
-    "partition_label_policy": "train_only",
+    "partition_label_policy": "all_nodes",
     "fulltraining_flag": False,
     "aggregation": "fedavg_weighted",
     "evaluation_checkpoint": "best_validation",

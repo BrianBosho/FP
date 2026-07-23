@@ -15,8 +15,8 @@ esac
 
 PYTHON_BIN="${PYTHON_BIN:-/home/bosho/.conda/envs/fedgnn/bin/python}"
 [[ -x "$PYTHON_BIN" ]] || PYTHON_BIN="$(command -v python)"
-STORE_ROOT="${STORE_ROOT:-/home/bosho/lab/experiment_store/fedprop/l2_gcn_gat_client_macro_v1}"
-WANDB_PROJECT="${WANDB_PROJECT:-fedprop-tmlr-l2-gat-client-macro-v1}"
+STORE_ROOT="${STORE_ROOT:-/home/bosho/lab/experiment_store/fedprop/l2_gcn_gat_all_nodes_v2}"
+WANDB_PROJECT="${WANDB_PROJECT:-fedprop-tmlr-l2-all-nodes-v2}"
 WANDB_ENTITY="${WANDB_ENTITY:-bosho}"
 WANDB_MODE="${WANDB_MODE:-online}"
 WANDB_UPLOAD="${WANDB_UPLOAD:-1}"
@@ -111,12 +111,12 @@ start_monitor() {
 }
 
 run_sweep() {
-  local label="$1" output="$2" expected="$3" marker="$4" group="$5"
-  shift 5
+  local label="$1" output="$2" expected="$3" marker="$4" group="$5" upload="$6"
+  shift 6
   mkdir -p "$output"
   echo "=== RUN $label ==="
   local -a wandb_args=()
-  if [[ "$WANDB_UPLOAD" == "1" ]]; then
+  if [[ "$WANDB_UPLOAD" == "1" && "$upload" == "1" ]]; then
     wandb_args=(
       --wandb-project "$WANDB_PROJECT"
       --wandb-entity "$WANDB_ENTITY"
@@ -148,11 +148,11 @@ run_sweep() {
 start_monitor
 
 if [[ "$MODE" == "smoke" || "$MODE" == "all" ]]; then
-  run_sweep "L=2 GCN six-method smoke" "$SMOKE_GCN_ROOT" 6 "$SMOKE_GCN_ROOT/.smoke_passed.json" "l2-gcn-client-macro-v1-smoke" "$SMOKE_GCN_CONFIG"
+  run_sweep "L=2 GCN six-method smoke" "$SMOKE_GCN_ROOT" 6 "$SMOKE_GCN_ROOT/.smoke_passed.json" "l2-gcn-all-nodes-v2-smoke" 0 "$SMOKE_GCN_CONFIG"
   "$PYTHON_BIN" scripts/check_smoke_results.py \
     --output "$SMOKE_GCN_ROOT" --expected-count 6 --marker "$SMOKE_GCN_ROOT/.smoke_passed.json"
 
-  run_sweep "L=2 GAT six-method smoke" "$SMOKE_GAT_ROOT" 6 "$SMOKE_GAT_ROOT/.smoke_passed.json" "gat-l2-client-macro-v1-smoke" "$SMOKE_GAT_CONFIG"
+  run_sweep "L=2 GAT six-method smoke" "$SMOKE_GAT_ROOT" 6 "$SMOKE_GAT_ROOT/.smoke_passed.json" "gat-l2-all-nodes-v2-smoke" 0 "$SMOKE_GAT_CONFIG"
   "$PYTHON_BIN" scripts/check_smoke_results.py \
     --output "$SMOKE_GAT_ROOT" --expected-count 6 --marker "$SMOKE_GAT_ROOT/.smoke_passed.json"
 fi
@@ -165,11 +165,11 @@ if [[ "$MODE" == "gcn" || "$MODE" == "gat" || "$MODE" == "full" || "$MODE" == "a
 fi
 
 if [[ "$MODE" == "gcn" || "$MODE" == "full" || "$MODE" == "all" ]]; then
-  run_sweep "L=2 GCN full panel" "$STORE_ROOT/l2_gcn" 480 "$STORE_ROOT/l2_gcn/.complete.json" "l2-gcn-client-macro-v1" "${GCN_CONFIGS[@]}"
+  run_sweep "L=2 GCN full panel" "$STORE_ROOT/l2_gcn" 480 "$STORE_ROOT/l2_gcn/.complete.json" "l2-gcn-all-nodes-v2" 1 "${GCN_CONFIGS[@]}"
 fi
 
 if [[ "$MODE" == "gat" || "$MODE" == "full" || "$MODE" == "all" ]]; then
-  run_sweep "L=2 GAT full panel" "$STORE_ROOT/gat_l2" 420 "$STORE_ROOT/gat_l2/.complete.json" "gat-l2-client-macro-v1" "${GAT_CONFIGS[@]}"
+  run_sweep "L=2 GAT full panel" "$STORE_ROOT/gat_l2" 420 "$STORE_ROOT/gat_l2/.complete.json" "gat-l2-all-nodes-v2" 1 "${GAT_CONFIGS[@]}"
 fi
 
 if [[ "$WANDB_UPLOAD" == "1" ]]; then

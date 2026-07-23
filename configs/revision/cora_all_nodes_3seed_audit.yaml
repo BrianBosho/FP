@@ -1,0 +1,73 @@
+# Cora audit for the intended ownership-first protocol.
+#
+# Client ownership is drawn over all nodes before the existing train,
+# validation, and test masks are applied to each owned subgraph.  This avoids
+# the graph-coherent BFS ownership induced by partition_label_policy=train_only.
+#
+# 2 beta values x 6 methods x 3 paired seeds = 36 condition-level runs.
+dataset: Cora
+model: GCN
+num_clients: 10
+hop: 1
+use_pe: false
+partition_label_policy: all_nodes
+fulltraining_flag: false
+aggregation: fedavg_weighted
+evaluation_checkpoint: best_validation
+checkpoint_metric: validation_loss
+checkpoint_surface: client_macro
+
+num_rounds: 400
+early_stopping_patience: 30
+epochs: 3
+lr: 0.5
+optimizer: SGD
+decay: 0.0005
+momentum: 0.0
+grad_clip_norm: 1.0
+feature_prop_tolerance: 1.0e-6
+feature_prop_relative_tolerance: false
+feature_prop_init_strategy: zero
+num_iterations: 50
+diffusion_t: 0.1
+diffusion_backend: taylor
+alpha: 0.5
+force_chebyshev_for_large_graphs: false
+
+device: cuda
+feature_prop_device: cuda
+fp_max_concurrent: 1
+client_execution: ray
+max_concurrent_clients: 10
+client_num_gpus: 0.1
+ray_num_gpus: 1
+ray_object_store_memory_bytes: 2147483648
+keep_data_on_gpu: true
+fuse_train_get_params: true
+require_all_clients: true
+optimizer_state_policy: per_round_reset
+use_wandb: false
+wandb_mode: disabled
+
+model_architecture:
+  default:
+    hidden_dim: 16
+    num_layers: 2
+    dropout: 0.5
+    normalization: none
+  GCN:
+    hidden_dim: 16
+    num_layers: 2
+    dropout: 0.5
+    normalization: none
+
+sweep:
+  beta: [10000.0, 1.0]
+  experiment_seed: [0, 1, 2]
+  method:
+    - zero_hop_owned_only
+    - zero_fill_augmented
+    - client_mean_fill_augmented
+    - fedprop_adjacency_v1
+    - fedprop_diffusion_v1
+    - full_features_augmented

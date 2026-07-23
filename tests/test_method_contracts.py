@@ -113,6 +113,44 @@ def test_train_only_partition_ignores_held_out_labels_and_global_numpy_rng():
     assert splits_original == splits_repeated
     assert sorted(node for split in splits_original for node in split) == list(range(num_nodes))
 
+
+def test_all_nodes_partition_is_independent_of_split_masks():
+    """Ownership is assigned over nodes, before any evaluation split exists."""
+    from src.fedgnn.data.partitioning import make_partition_assignment
+
+    num_nodes = 28
+    data = Data(
+        x=torch.arange(num_nodes, dtype=torch.float).unsqueeze(1),
+        y=torch.arange(num_nodes, dtype=torch.long) % 4,
+        edge_index=torch.empty((2, 0), dtype=torch.long),
+        train_mask=torch.tensor([True] * 8 + [False] * 20),
+        val_mask=torch.tensor([False] * 8 + [True] * 10 + [False] * 10),
+        test_mask=torch.tensor([False] * 18 + [True] * 10),
+    )
+    original = make_partition_assignment(
+        data,
+        num_clients=2,
+        beta=1.0,
+        partition_seed=17,
+        partition_label_policy="all_nodes",
+    )
+
+    changed_masks = data.clone()
+    changed_masks.train_mask = data.test_mask.clone()
+    changed_masks.val_mask = data.train_mask.clone()
+    changed_masks.test_mask = data.val_mask.clone()
+    changed = make_partition_assignment(
+        changed_masks,
+        num_clients=2,
+        beta=1.0,
+        partition_seed=17,
+        partition_label_policy="all_nodes",
+    )
+
+    assert original == changed
+    assert sorted(node for client in original for node in client) == list(range(num_nodes))
+
+
 def test_paired_conditions_invariants():
     import copy
     from src.fedgnn.data.partitioning import partition_data
