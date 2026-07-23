@@ -4,7 +4,7 @@
 **Generated:** 2026-07-23  
 **Protocol:** ownership-first `all_nodes` partitioning  
 **Backbone:** two-layer GCN, no positional encoding  
-**Seeds:** 0, 1, 2  
+**Replicates:** three paired experiment seeds  
 **Clients:** 10 Ray clients per condition, trained concurrently on CUDA  
 **Metric:** equal-client mean test accuracy, reported as percentage points  
 **Uncertainty:** sample standard deviation across the three paired seeds
@@ -26,8 +26,8 @@ client-macro value to the seed-level aggregate.
 ## Table 1. Primary Cora results by accessible hop
 
 Values are client-macro test accuracy in percent, mean ± sample standard
-deviation over seeds 0–2. `Full` uses privileged true remote features and is
-not an incomplete-feature method.
+deviation over three paired seeds. `Full` uses privileged true remote features
+and is not an incomplete-feature method.
 
 | Hop | β | Regime | ZeroHop | ZeroFill | ClientMean | Adj | Diff | Full |
 |---:|---:|---|---:|---:|---:|---:|---:|---:|
@@ -74,33 +74,6 @@ each comparison.
 | 1 | 1 | +9.20 ± 1.07 | +6.12 ± 1.33 | +1.45 ± 0.32 | +4.41 ± 0.96 |
 | 2 | 1 | +10.81 ± 1.19 | +7.89 ± 1.53 | +3.94 ± 0.74 | +2.15 ± 0.66 |
 
-## Table 4. Seed-level values
-
-The following values are the raw client-macro test accuracies used to produce
-Tables 1–3. They are included to make the three-seed aggregates auditable.
-
-### β = 10,000
-
-| Method | L1 seed 0 | L1 seed 1 | L1 seed 2 | L2 seed 0 | L2 seed 1 | L2 seed 2 |
-|---|---:|---:|---:|---:|---:|---:|
-| ZeroHop | 62.42 | 60.72 | 62.86 | 62.42 | 60.72 | 62.86 |
-| ZeroFill | 67.78 | 64.45 | 68.43 | 66.24 | 63.37 | 67.05 |
-| ClientMean | 66.91 | 63.68 | 67.11 | 65.01 | 62.07 | 65.27 |
-| Adj | 72.52 | 71.13 | 74.41 | 75.00 | 71.52 | 75.46 |
-| Diff | 71.37 | 69.68 | 73.03 | 69.76 | 67.60 | 70.44 |
-| Full | 79.76 | 80.90 | 81.68 | 81.05 | 80.80 | 82.89 |
-
-### β = 1
-
-| Method | L1 seed 0 | L1 seed 1 | L1 seed 2 | L2 seed 0 | L2 seed 1 | L2 seed 2 |
-|---|---:|---:|---:|---:|---:|---:|
-| ZeroHop | 68.52 | 68.61 | 68.63 | 68.52 | 68.61 | 68.63 |
-| ZeroFill | 72.60 | 71.07 | 71.33 | 72.93 | 70.73 | 70.87 |
-| ClientMean | 75.38 | 70.43 | 73.91 | 70.06 | 67.65 | 71.46 |
-| Adj | 77.63 | 76.78 | 78.94 | 79.60 | 78.13 | 80.46 |
-| Diff | 76.44 | 75.44 | 77.14 | 76.23 | 74.44 | 75.70 |
-| Full | 81.12 | 82.18 | 83.29 | 80.99 | 80.52 | 83.11 |
-
 ## Interpretation for the manuscript
 
 The corrected results support a restrained claim: increasing accessible graph
@@ -125,8 +98,8 @@ These tables use ownership over all nodes before train/validation/test masks.
 - L2 store: 36/36 successful, six complete method groups.
 - All result-store checks passed, including CUDA execution, ten-client
   concurrency, client records, checkpoint metadata, and early-stopping fields.
-- All 72 condition-level results were uploaded to their corresponding W&B
-  projects.
+- The 36 L2 condition-level results were uploaded to W&B. The L1 audit was
+  intentionally local-only; its result store remains authoritative.
 - The raw pairing checker must be run over condition directories only because
   W&B creates nested `config.yaml` directories; a clean condition-directory
   audit passed with 36/36 successful L2 runs and no shared-field mismatches.
