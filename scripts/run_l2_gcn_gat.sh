@@ -15,6 +15,7 @@ esac
 
 PYTHON_BIN="${PYTHON_BIN:-/home/bosho/.conda/envs/fedgnn/bin/python}"
 [[ -x "$PYTHON_BIN" ]] || PYTHON_BIN="$(command -v python)"
+RAY_BIN="${RAY_BIN:-$(dirname "$PYTHON_BIN")/ray}"
 STORE_ROOT="${STORE_ROOT:-/home/bosho/lab/experiment_store/fedprop/l2_gcn_gat_all_nodes_v2}"
 WANDB_PROJECT="${WANDB_PROJECT:-fedprop-tmlr-l2-all-nodes-v2}"
 WANDB_ENTITY="${WANDB_ENTITY:-bosho}"
@@ -26,6 +27,7 @@ MAX_WORKERS="${MAX_WORKERS:-1}"
 POLL_SECONDS="${POLL_SECONDS:-30}"
 MONITOR_INTERVAL="${MONITOR_INTERVAL:-5}"
 MONITOR_GPU="${MONITOR_GPU:-1}"
+RAY_SETTLE_SECONDS="${RAY_SETTLE_SECONDS:-3}"
 REQUIRE_SMOKE="${REQUIRE_SMOKE:-1}"
 PREFLIGHT_ONLY="${PREFLIGHT_ONLY:-0}"
 ALLOW_DIRTY="${ALLOW_DIRTY:-0}"
@@ -110,6 +112,16 @@ start_monitor() {
   monitor_pid=$!
 }
 
+settle_ray_workers() {
+  # ray.shutdown() is asynchronous with respect to CUDA-context release.
+  # Smoke runs do not upload to W&B, so without this short boundary the next
+  # cluster can start while the previous actors are still releasing the GPU.
+  if [[ -x "$RAY_BIN" ]]; then
+    "$RAY_BIN" stop --force >/dev/null 2>&1 || true
+  fi
+  sleep "$RAY_SETTLE_SECONDS"
+}
+
 run_sweep() {
   local label="$1" output="$2" expected="$3" marker="$4" group="$5" upload="$6"
   shift 6
@@ -151,10 +163,12 @@ if [[ "$MODE" == "smoke" || "$MODE" == "all" ]]; then
   run_sweep "L=2 GCN six-method smoke" "$SMOKE_GCN_ROOT" 6 "$SMOKE_GCN_ROOT/.smoke_passed.json" "l2-gcn-all-nodes-v2-smoke" 0 "$SMOKE_GCN_CONFIG"
   "$PYTHON_BIN" scripts/check_smoke_results.py \
     --output "$SMOKE_GCN_ROOT" --expected-count 6 --marker "$SMOKE_GCN_ROOT/.smoke_passed.json"
+  settle_ray_workers
 
   run_sweep "L=2 GAT six-method smoke" "$SMOKE_GAT_ROOT" 6 "$SMOKE_GAT_ROOT/.smoke_passed.json" "gat-l2-all-nodes-v2-smoke" 0 "$SMOKE_GAT_CONFIG"
   "$PYTHON_BIN" scripts/check_smoke_results.py \
     --output "$SMOKE_GAT_ROOT" --expected-count 6 --marker "$SMOKE_GAT_ROOT/.smoke_passed.json"
+  settle_ray_workers
 fi
 
 if [[ "$MODE" == "gcn" || "$MODE" == "gat" || "$MODE" == "full" || "$MODE" == "all" ]]; then
