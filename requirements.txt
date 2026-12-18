@@ -32,4 +32,5 @@ wandb==0.17.8
 
 # Common utilities
 scikit-learn==1.5.2
+matplotlib==3.9.2
 pytest==8.3.5

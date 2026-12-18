@@ -66,15 +66,22 @@ def load_config():
     config['paths']['datasets_dir'] = str(project_root / config['paths']['datasets_dir'])
 
     # FEDPROP_DATASETS_DIR moves the dataset root to another machine's location: every path under the
-    # configured root is re-rooted there (relative paths such as local_datasets/ are left alone).
+    # configured root is re-rooted there, and local_datasets/... (the repo symlink to datasets/local)
+    # goes to <override>/local/..., since the tracked datasets/ symlink points at the original machine.
     override = os.environ.get("FEDPROP_DATASETS_DIR", "").strip()
     if override:
         old_root = config['paths']['datasets_dir'].rstrip("/")
         new_root = str(Path(override).expanduser().resolve())
+        local_roots = ("local_datasets", str(project_root / "local_datasets"))
 
         def _reroot(path):
             p = str(path)
-            return new_root + p[len(old_root):] if p == old_root or p.startswith(old_root + "/") else p
+            if p == old_root or p.startswith(old_root + "/"):
+                return new_root + p[len(old_root):]
+            for lr in local_roots:
+                if p == lr or p.startswith(lr + "/"):
+                    return new_root + "/local" + p[len(lr):]
+            return p
 
         for category, entries in config['paths'].items():
             if isinstance(entries, dict):
