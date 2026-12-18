@@ -16,16 +16,24 @@ import copy
 import io
 import json
 import math
+import time
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, Mapping
 
 import torch
 import yaml
+from torch_geometric.utils import to_undirected
 
 from src.fedgnn.data.loaders import load_dataset
 from src.fedgnn.data.partitioning import partition_data
 from src.fedgnn.data.propagation import resolve_effective_mode
+from src.fedgnn.analysis.controls import (
+    CONTROL_NAMES,
+    anonymous_stub,
+    degree_only,
+    self_loop_reweight,
+)
 from src.fedgnn.analysis.baselines import (
     harmonic_imputation,
     known_neighbor_mean,
@@ -112,6 +120,10 @@ _SIMPLE_ALLOWED_KEYS = frozenset(
         "use_wandb",  # generated fixed-off field
         "wandb_mode",  # generated fixed-disabled field
         "model_architecture",
+        # FedProp v2
+        "remote_edges",  # induced | leaf (L=1 knowledge model)
+        "self_loop_weight",  # self_loop_reweight_owned_only; default num_clients
+        "feature_centering",  # none | global
     }
 )
 
@@ -343,6 +355,21 @@ def _resolve_config(raw: Mapping[str, Any]) -> dict[str, Any]:
             "checkpoint_surface must be 'global_full_graph' or 'client_macro'"
         )
 
+    remote_edges = str(config.get("remote_edges", "induced"))
+    if remote_edges not in {"induced", "leaf"}:
+        raise ValueError("remote_edges must be 'induced' or 'leaf'")
+    if remote_edges == "leaf" and resolved_hop > 1:
+        raise ValueError("remote_edges='leaf' is defined for hop=1 only")
+    feature_centering = str(config.get("feature_centering", "none"))
+    if feature_centering not in {"none", "global"}:
+        raise ValueError("feature_centering must be 'none' or 'global'")
+    config["remote_edges"] = remote_edges
+    config["feature_centering"] = feature_centering
+    if "self_loop_weight" in config:
+        config["self_loop_weight"] = float(config["self_loop_weight"])
+        if config["self_loop_weight"] <= 0:
+            raise ValueError("self_loop_weight must be positive")
+
     seed = config.get("experiment_seed", 0)
     for field in (
         "data_split_seed",
@@ -383,6 +410,16 @@ def run_experiment(config: Mapping[str, Any], output_dir: str | Path) -> dict[st
         if device == "auto":
             device = "cuda" if torch.cuda.is_available() else "cpu"
         data, dataset = load_dataset(dataset_name, "cpu", config=resolved)
+        if resolved["feature_centering"] == "global":
+            # Subtract the all-node feature mean (one d-vector; in a deployment it
+            # would come from one secure-aggregation round).  Done before
+            # partitioning, so every fill and the global evaluation see it.
+            data.x = data.x - data.x.mean(dim=0, keepdim=True)
+        _cost_t0 = time.perf_counter()
+        _cost_cuda = torch.cuda.is_available()
+        if _cost_cuda:
+            torch.cuda.reset_peak_memory_stats()
+        _timing: dict[str, float] = {}
 
         # Canonical methods determine graph family and feature access. The
         # pure partition path does not create result directories or logs.
@@ -398,11 +435,31 @@ def run_experiment(config: Mapping[str, Any], output_dir: str | Path) -> dict[st
             fulltraining_flag=bool(resolved.get("fulltraining_flag", False)),
             mode=spec.loader_key,
             config=resolved,
+            timing_sink=_timing,
         )
+        boundary = boundary_statistics(clients, data, _assignment)
         if spec.remote_imputation in {
             "known_neighbor_mean", "harmonic_exact", "one_step_adjacency"
         }:
             clients = _apply_analysis_baseline(clients, spec.remote_imputation)
+        elif spec.remote_imputation in CONTROL_NAMES:
+            clients = _apply_control(clients, spec.remote_imputation, resolved)
+        cost = {
+            "client_preprocessing_seconds": time.perf_counter() - _cost_t0,
+            "feature_propagation_seconds": _timing.get("feature_propagation_s"),
+            "preprocessing_peak_gpu_bytes": (
+                int(torch.cuda.max_memory_allocated()) if _cost_cuda else None
+            ),
+            # Remote feature values that cross client boundaries.  Only the oracle
+            # reads true remote features (counted once, before training); every
+            # other method, FedProp included, exchanges none.  The legacy field
+            # metadata.communication.feature_payload_bytes_per_round is the size of
+            # the clients' local feature tensors, not communication.
+            "remote_feature_bytes_exchanged": (
+                int(boundary["remote_nodes_total"] * data.x.shape[1] * data.x.element_size())
+                if spec.is_oracle else 0
+            ),
+        }
         propagation_contract = None
         if spec.is_feature_propagation:
             requested = spec.loader_key
@@ -508,6 +565,8 @@ def run_experiment(config: Mapping[str, Any], output_dir: str | Path) -> dict[st
         }
         if propagation_contract is not None:
             record["propagation"] = propagation_contract
+        record["cost"] = _json_safe(cost)
+        record["boundary"] = _json_safe(boundary)
         output.finish(record)
         return record
     except Exception as exc:
@@ -551,6 +610,57 @@ def _apply_analysis_baseline(clients: list[Any], baseline: str) -> list[Any]:
         result.x = imputed
         outputs.append(result)
     return outputs
+
+
+def _apply_control(clients: list[Any], control: str, resolved: Mapping[str, Any]) -> list[Any]:
+    """Apply one S1 mechanism control (analysis/controls.py) to every client graph."""
+    if resolved["model_type"] != "GCN":
+        raise ValueError(f"mechanism control {control!r} is defined for model GCN only")
+    if control == "anonymous_stub":
+        return [anonymous_stub(client) for client in clients]
+    if control == "degree_only":
+        return [degree_only(client) for client in clients]
+    weight = float(resolved.get("self_loop_weight", resolved["num_clients"]))
+    return [self_loop_reweight(client, weight) for client in clients]
+
+
+def boundary_statistics(clients: list[Any], data: Any, assignment: Any) -> dict[str, Any]:
+    """Partition and client-graph boundary statistics (before any control rewrites).
+
+    Partition level: share of undirected edges cut by the partition, and share of
+    nodes with at least one neighbour owned by another client.  Client level, summed
+    over clients: owned and remote nodes, owned-remote edges and remote-remote edges
+    in the graphs the clients hold.
+    """
+    n = int(data.num_nodes)
+    owner = torch.full((n,), -1, dtype=torch.long)
+    for client_id, nodes in enumerate(assignment):
+        owner[torch.as_tensor(list(nodes), dtype=torch.long)] = client_id
+    edges = to_undirected(data.edge_index.cpu(), num_nodes=n)
+    edges = edges[:, edges[0] < edges[1]]
+    cut = owner[edges[0]] != owner[edges[1]]
+    boundary_node = torch.zeros(n, dtype=torch.bool)
+    boundary_node[edges[0][cut]] = True
+    boundary_node[edges[1][cut]] = True
+    owned_total = remote_total = cross_total = remote_remote_total = 0
+    for client in clients:
+        owned = torch.zeros(int(client.num_nodes), dtype=torch.bool)
+        owned[client.owned_local_ids.cpu().long()] = True
+        e = client.edge_index.cpu()
+        e = e[:, e[0] < e[1]]
+        owned_total += int(owned.sum())
+        remote_total += int((~owned).sum())
+        cross_total += int((owned[e[0]] != owned[e[1]]).sum())
+        remote_remote_total += int((~owned[e[0]] & ~owned[e[1]]).sum())
+    return {
+        "num_edges_undirected": int(edges.shape[1]),
+        "cut_edge_fraction": float(cut.float().mean()) if edges.shape[1] else 0.0,
+        "boundary_node_fraction": float(boundary_node.float().mean()),
+        "owned_nodes_total": owned_total,
+        "remote_nodes_total": remote_total,
+        "owned_remote_edges_total": cross_total,
+        "remote_remote_edges_total": remote_remote_total,
+    }
 
 
 def main(argv: list[str] | None = None) -> int:

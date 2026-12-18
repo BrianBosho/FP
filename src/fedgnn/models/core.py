@@ -112,19 +112,31 @@ class GCN(torch.nn.Module):
         # Output layer
         self.convs.append(GCNConv(dim_h, dim_out))
 
-    def forward(self, x, edge_index):
-        # Input dropout
-        x = F.dropout(x, training=self.training, p=0.0)
-        
-        # Hidden layers with normalization and dropout
-        for i in range(len(self.convs) - 1):
-            x = self.convs[i](x, edge_index)
-            x = self.norms[i](x)
-            x = F.relu(x)
-            x = F.dropout(x, training=self.training, p=self.dropout_rate)
-        
-        # Output layer
-        x = self.convs[-1](x, edge_index)
+    def forward(self, x, edge_index, edge_weight=None, prenormalized=False):
+        """``edge_weight`` (optional) weights the edges; with ``prenormalized=True`` the
+        weights are used as given (self-loops included), with no GCN renormalisation."""
+        if prenormalized and edge_weight is None:
+            raise ValueError("prenormalized=True needs edge_weight")
+        saved = [conv.normalize for conv in self.convs]
+        if prenormalized:
+            for conv in self.convs:
+                conv.normalize = False
+        try:
+            # Input dropout
+            x = F.dropout(x, training=self.training, p=0.0)
+
+            # Hidden layers with normalization and dropout
+            for i in range(len(self.convs) - 1):
+                x = self.convs[i](x, edge_index, edge_weight)
+                x = self.norms[i](x)
+                x = F.relu(x)
+                x = F.dropout(x, training=self.training, p=self.dropout_rate)
+
+            # Output layer
+            x = self.convs[-1](x, edge_index, edge_weight)
+        finally:
+            for conv, flag in zip(self.convs, saved):
+                conv.normalize = flag
         return F.log_softmax(x, dim=1)
 
 # lets do a GCn for ogb-arxiv

@@ -110,6 +110,13 @@ def _forward(model: torch.nn.Module, data: Any) -> torch.Tensor:
         return model(data.x, adjacency)
     if isinstance(model, MLP):
         return model(data.x)
+    edge_weight = getattr(data, "edge_weight", None)
+    if edge_weight is not None:
+        # Mechanism controls (analysis/controls.py) carry edge weights; only GCN takes them.
+        if not isinstance(model, GCN):
+            raise ValueError(f"edge-weighted client graphs need model GCN, got {type(model).__name__}")
+        return model(data.x, data.edge_index, edge_weight.to(data.x.dtype),
+                     prenormalized=bool(getattr(data, "gcn_prenormalized", False)))
     return model(data.x, data.edge_index)
 
 

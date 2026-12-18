@@ -39,6 +39,16 @@ ANALYSIS_METHOD_REGISTRY: dict[str, MethodSpec] = {
     "known_neighbor_mean_augmented": MethodSpec("augmented", "zero", "known_neighbor_mean", None, False, False),
     "harmonic_exact_augmented": MethodSpec("augmented", "zero", "harmonic_exact", None, False, False),
     "one_step_adjacency_augmented": MethodSpec("augmented", "zero", "one_step_adjacency", None, False, False),
+    # FedProp v2 (study S1).  fedprop_rw: boundary-reset propagation with the
+    # random-walk operator D^-1 A, whose fixed point is the exact harmonic
+    # extension (an exact neighbour mean at L=1 under the leaf model); the
+    # symmetric operator of fedprop_adjacency_v1 shrinks imputations by about
+    # sqrt(d_u/d_v).  The other three are mechanism controls; see
+    # src/fedgnn/analysis/controls.py.
+    "fedprop_rw_augmented": MethodSpec("augmented", "asymmetric_random_walk", "propagated", "asymmetric_random_walk", True, False),
+    "anonymous_stub_augmented": MethodSpec("augmented", "zero", "anonymous_stub", None, False, False),
+    "degree_only_augmented": MethodSpec("augmented", "zero", "degree_only", None, False, False),
+    "self_loop_reweight_owned_only": MethodSpec("owned_only", "zero_hop", "self_loop_reweight", None, False, False),
 }
 
 PRIMARY_METHODS: frozenset[str] = frozenset(METHOD_REGISTRY)

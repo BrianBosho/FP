@@ -132,10 +132,23 @@ def create_subgraph(data: Data, node_indices: torch.Tensor, device = "cuda") -> 
         owned_local_ids=torch.arange(len(subgraph_node_indices)),
     )
 
-def create_k_hop_subgraph(data: Data, node_indices: torch.Tensor, num_hops: int, device = "cuda", full_data: bool = False, fulltraining_flag: bool = True, imputation_method: str = "zero") -> tuple[Data, torch.Tensor, torch.Tensor]:
+REMOTE_EDGE_MODELS = ("induced", "leaf")
+
+
+def create_k_hop_subgraph(data: Data, node_indices: torch.Tensor, num_hops: int, device = "cuda", full_data: bool = False, fulltraining_flag: bool = True, imputation_method: str = "zero", remote_edges: str = "induced") -> tuple[Data, torch.Tensor, torch.Tensor]:
     """
     Creates a k-hop subgraph with zeroed or mean-filled features for non-original nodes.
+
+    ``remote_edges`` is the client's knowledge model for the remote part of its graph:
+    ``induced`` (historical behaviour) keeps every edge among the k-hop nodes, including
+    remote-remote edges; ``leaf`` keeps only edges with at least one owned endpoint, so a
+    client knows its own cross-client edges and nothing else.  ``leaf`` is defined for
+    ``num_hops == 1`` only.
     """
+    if remote_edges not in REMOTE_EDGE_MODELS:
+        raise ValueError(f"remote_edges must be one of {REMOTE_EDGE_MODELS}, got {remote_edges!r}")
+    if remote_edges == "leaf" and int(num_hops) != 1:
+        raise ValueError("remote_edges='leaf' is defined for hop=1 only")
     DEVICE = device
     # Move everything to CPU for processing
     edge_index_cpu = data.edge_index.cpu()
@@ -143,6 +156,10 @@ def create_k_hop_subgraph(data: Data, node_indices: torch.Tensor, num_hops: int,
 
     # Get k-hop subgraph
     subset, edge_index, mapping, _ = k_hop_subgraph(node_indices_cpu, num_hops, edge_index_cpu, relabel_nodes=True)
+    if remote_edges == "leaf":
+        owned_local = torch.zeros(len(subset), dtype=torch.bool)
+        owned_local[mapping] = True
+        edge_index = edge_index[:, owned_local[edge_index[0]] | owned_local[edge_index[1]]]
 
     # Create node mapping on CPU
     node_map = torch.zeros(data.num_nodes, dtype=torch.long)
@@ -454,6 +471,7 @@ def build_client_graphs(
     full_data: bool = False,
     fulltraining_flag: bool = False,
     mode: str = "propagation",
+    remote_edges: str = "induced",
 ) -> tuple[list[Data], list[Data]]:
     """Construct initial and communicated client graphs from an assignment.
 
@@ -475,6 +493,7 @@ def build_client_graphs(
                 full_data,
                 fulltraining_flag,
                 imputation_method=mode,
+                remote_edges=remote_edges,
             )[0]
             for client_id in range(len(normalized))
         ]
@@ -604,6 +623,7 @@ def partition_data(data: Data, num_clients: int, beta: float, device, hop: int =
         full_data=full_data,
         fulltraining_flag=fulltraining_flag,
         mode=mode,
+        remote_edges=str((config or {}).get("remote_edges", "induced")),
     )
 
     use_pe = use_feature_prop and _as_bool(use_pe)

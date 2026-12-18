@@ -65,6 +65,10 @@ def summary_metrics(result: dict) -> dict:
         for k, v in flatten(meta.get(section, {}) or {}).items():
             if isinstance(v, (int, float)):
                 s[f"{section}/{k}"] = v
+    for section in ("cost", "boundary"):  # FedProp v2 additions to result.json
+        for k, v in flatten(result.get(section, {}) or {}).items():
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                s[f"{section}/{k}"] = v
     s["status"] = result.get("status")
     return s
 
@@ -97,6 +101,12 @@ def main() -> int:
             continue
         res, cfg = run["result"], run["config"]
         name = f"{res.get('dataset')}-{res.get('method')}-b{cfg.get('beta')}-s{cfg.get('experiment_seed')}"
+        if cfg.get("hop", 1) not in (0, 1) and res.get("method") != "zero_hop_owned_only":
+            name += f"-L{cfg.get('hop')}"
+        if cfg.get("remote_edges", "induced") != "induced":
+            name += f"-{cfg['remote_edges']}"
+        if cfg.get("feature_centering", "none") != "none":
+            name += "-centred"
         run_id = hashlib.sha1(f"{args.project}:{rd.resolve()}".encode()).hexdigest()[:16]
         tags = list(dict.fromkeys(args.tags + [str(res.get("dataset")), str(res.get("method")), str(res.get("model"))]))
         if args.dry_run:
