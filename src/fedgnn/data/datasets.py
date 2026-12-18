@@ -64,6 +64,23 @@ def load_config():
             config['paths'][category][dataset] = str(project_root / path)
 
     config['paths']['datasets_dir'] = str(project_root / config['paths']['datasets_dir'])
+
+    # FEDPROP_DATASETS_DIR moves the dataset root to another machine's location: every path under the
+    # configured root is re-rooted there (relative paths such as local_datasets/ are left alone).
+    override = os.environ.get("FEDPROP_DATASETS_DIR", "").strip()
+    if override:
+        old_root = config['paths']['datasets_dir'].rstrip("/")
+        new_root = str(Path(override).expanduser().resolve())
+
+        def _reroot(path):
+            p = str(path)
+            return new_root + p[len(old_root):] if p == old_root or p.startswith(old_root + "/") else p
+
+        for category, entries in config['paths'].items():
+            if isinstance(entries, dict):
+                for key, path in entries.items():
+                    entries[key] = _reroot(path)
+        config['paths']['datasets_dir'] = new_root
     return config
 
 class GraphDataset:
