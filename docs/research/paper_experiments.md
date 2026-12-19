@@ -66,7 +66,7 @@ smoke failed there); it runs at β = 10000 only.  The other three run at β = 1.
 | 319014 | ogbn-products download (CPU) | — | OGB asks to confirm downloads over 1 GB; answered in the job |
 | 319018 | S3 products pilot (3 runs × 3 rounds, L4, 200 GB) | 8511186 | after the download; sizes the full products panel |
 | 319019 | S4 smoke (CPU, 2 rounds) | working tree | passed on Roman-empire, Amazon-ratings, Actor; Minesweeper failed at β = 1 |
-| S4_JOBS | S4 heterophily, one job per dataset (120 runs each) | S4_COMMIT | nice 100: after arxiv and S1 knowledge, before the S1 controls |
+| 319023–319026 | S4 heterophily, one job per dataset (120 runs each) | da2751c | nice 100: after arxiv and S1 knowledge, before the S1 controls |
 
 The QOS allows 4 GPUs per user, so jobs run four at a time.
 
