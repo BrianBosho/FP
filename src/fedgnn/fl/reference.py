@@ -117,6 +117,11 @@ def _forward(model: torch.nn.Module, data: Any) -> torch.Tensor:
             raise ValueError(f"edge-weighted client graphs need model GCN, got {type(model).__name__}")
         return model(data.x, data.edge_index, edge_weight.to(data.x.dtype),
                      prenormalized=bool(getattr(data, "gcn_prenormalized", False)))
+    adj_t = getattr(data, "adj_t", None)
+    if adj_t is not None:
+        # sparse_adjacency: message passing by SpMM over a transposed SparseTensor
+        # (same result as edge_index on a coalesced graph, far less memory).
+        return model(data.x, adj_t)
     return model(data.x, data.edge_index)
 
 

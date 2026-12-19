@@ -142,6 +142,51 @@ def _edge_pairs(data: Any) -> list[tuple[int, int]] | None:
     return None
 
 
+# Above this many edges (full graph plus all clients) the JSON edge-list hash is
+# replaced by a byte-level hash ("training_graph_v2_bytes"); small graphs keep the
+# original schema so earlier pairing checks are unchanged.
+_LARGE_GRAPH_EDGES = 5_000_000
+
+
+def _edge_array(data: Any):
+    """Edge index as a contiguous CPU int64 tensor of shape [2, E], or None."""
+    edge_index = getattr(data, "edge_index", None)
+    if edge_index is None or not hasattr(edge_index, "detach"):
+        return None
+    try:
+        import torch
+        values = edge_index.detach().cpu().to(torch.long).contiguous()
+    except (AttributeError, TypeError, ValueError, RuntimeError):
+        return None
+    if values.dim() != 2 or values.shape[0] != 2:
+        return None
+    return values
+
+
+def _large_graph_hash(config: Mapping[str, Any], full_data: Any, client_data: Sequence[Any]) -> str | None:
+    full = _edge_array(full_data)
+    if full is None:
+        return None
+    digest = hashlib.sha256()
+    digest.update(_json_hash({
+        "schema": "training_graph_v2_bytes",
+        "method": config.get("method", config.get("data_loading_option")),
+        "hop": config.get("hop"),
+    }).encode())
+    digest.update(full.numpy().tobytes())
+    for client in client_data:
+        for name in ("owned_global_ids", "communicate_global_ids"):
+            ids = getattr(client, name, None)
+            digest.update(b"|" + name.encode() + b"|")
+            if ids is not None and hasattr(ids, "detach"):
+                digest.update(ids.detach().cpu().long().contiguous().numpy().tobytes())
+        edges = _edge_array(client)
+        digest.update(b"|edges|")
+        if edges is not None:
+            digest.update(edges.numpy().tobytes())
+    return digest.hexdigest()
+
+
 def _scientific_hashes(
     config: Mapping[str, Any] | None,
     full_data: Any,
@@ -156,6 +201,20 @@ def _scientific_hashes(
         "splits": {name: _mask_indices(full_data, name) for name in ("train", "val", "test")},
     }
     split_hash = None if any(value is None for value in split_payload["splits"].values()) else _json_hash(split_payload)
+
+    total_edges = 0
+    for item in [full_data, *client_data]:
+        edges = getattr(item, "edge_index", None)
+        if edges is not None and getattr(edges, "shape", None) is not None and len(edges.shape) == 2:
+            total_edges += int(edges.shape[1])
+    if total_edges > _LARGE_GRAPH_EDGES:
+        ownership_large = [_id_list(getattr(client, "owned_global_ids", None)) or [] for client in client_data]
+        return {
+            "split_hash": split_hash,
+            "partition_hash": _json_hash({"schema": "client_partition_v1", "assignment": ownership_large}) if any(ownership_large) else None,
+            "graph_hash": _large_graph_hash(config, full_data, client_data),
+            "model_init_hash": model_init_hash,
+        }
 
     ownership: list[list[int]] = []
     graph_clients: list[dict[str, Any]] = []
@@ -238,16 +297,22 @@ def _data_summary(full_data: Any = None, client_data: Sequence[Any] | None = Non
         if communicate_ids is not None:
             communicated_counts.append(len(communicate_ids))
             remote_counts.append(max(0, len(communicate_ids) - (len(owned_ids) if owned_ids is not None else 0)))
-        edges = _edge_pairs(client)
+        edges = _edge_array(client)
         if edges is not None and owned_ids is not None:
-            owned_local = set(_id_list(getattr(client, "owned_local_ids", None)) or [])
-            if not owned_local:
+            import torch
+            owned_local_ids = _id_list(getattr(client, "owned_local_ids", None)) or []
+            if not owned_local_ids:
                 # For the usual relabelled graph, owned nodes occupy the first
                 # len(owned_global_ids) positions when no local IDs are stored.
-                owned_local = set(range(len(owned_ids)))
-            boundary = sum((source in owned_local) != (target in owned_local) for source, target in edges)
-            boundary_edges.append(int(boundary))
-            boundary_fractions.append(float(boundary / len(edges)) if edges else 0.0)
+                owned_local_ids = list(range(len(owned_ids)))
+            size = int(max(int(edges.max()) + 1 if edges.numel() else 0, max(owned_local_ids, default=-1) + 1))
+            owned_mask = torch.zeros(size, dtype=torch.bool)
+            if owned_local_ids:
+                owned_mask[torch.tensor(owned_local_ids, dtype=torch.long)] = True
+            num_edges = int(edges.shape[1])
+            boundary = int((owned_mask[edges[0]] != owned_mask[edges[1]]).sum()) if num_edges else 0
+            boundary_edges.append(boundary)
+            boundary_fractions.append(float(boundary / num_edges) if num_edges else 0.0)
     if node_counts:
         summary["client_node_counts"] = node_counts
         summary["client_sizes"] = node_counts
@@ -277,14 +342,26 @@ def _data_summary(full_data: Any = None, client_data: Sequence[Any] | None = Non
         for client in clients
     )
     if full_data is not None and has_global_ownership:
-        owner: dict[int, int] = {}
-        for client_id, client in enumerate(clients):
-            for node in _id_list(getattr(client, "owned_global_ids", None)) or []:
-                owner[node] = client_id
-        full_edges = _edge_pairs(full_data) or []
-        cross = sum(1 for source, target in full_edges if source in owner and target in owner and owner[source] != owner[target])
+        import torch
+        full_edges = _edge_array(full_data)
+        num_full_edges = int(full_edges.shape[1]) if full_edges is not None else 0
+        owned_lists = [_id_list(getattr(client, "owned_global_ids", None)) or [] for client in clients]
+        size = max(
+            int(full_edges.max()) + 1 if num_full_edges else 0,
+            max((max(ids) + 1 for ids in owned_lists if ids), default=0),
+        )
+        owner = torch.full((size,), -1, dtype=torch.long)
+        for client_id, ids in enumerate(owned_lists):
+            if ids:
+                owner[torch.tensor(ids, dtype=torch.long)] = client_id
+        if num_full_edges:
+            src_owner = owner[full_edges[0]]
+            dst_owner = owner[full_edges[1]]
+            cross = int(((src_owner >= 0) & (dst_owner >= 0) & (src_owner != dst_owner)).sum())
+        else:
+            cross = 0
         summary["cross_client_edges"] = int(cross)
-        summary["cross_client_edge_fraction"] = float(cross / len(full_edges)) if full_edges else 0.0
+        summary["cross_client_edge_fraction"] = float(cross / num_full_edges) if num_full_edges else 0.0
     return summary
 
 

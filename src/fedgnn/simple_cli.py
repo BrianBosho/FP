@@ -124,6 +124,7 @@ _SIMPLE_ALLOWED_KEYS = frozenset(
         "remote_edges",  # induced | leaf (L=1 knowledge model)
         "self_loop_weight",  # self_loop_reweight_owned_only; default num_clients
         "feature_centering",  # none | global
+        "sparse_adjacency",  # attach SparseTensor adj_t for SpMM message passing
     }
 )
 
@@ -365,6 +366,10 @@ def _resolve_config(raw: Mapping[str, Any]) -> dict[str, Any]:
         raise ValueError("feature_centering must be 'none' or 'global'")
     config["remote_edges"] = remote_edges
     config["feature_centering"] = feature_centering
+    if "sparse_adjacency" in config:
+        # Only recorded when set, so resolved configs (and hashes) of earlier runs
+        # are unchanged.
+        config["sparse_adjacency"] = bool(config["sparse_adjacency"])
     if "self_loop_weight" in config:
         config["self_loop_weight"] = float(config["self_loop_weight"])
         if config["self_loop_weight"] <= 0:
@@ -460,6 +465,9 @@ def run_experiment(config: Mapping[str, Any], output_dir: str | Path) -> dict[st
                 if spec.is_oracle else 0
             ),
         }
+        if resolved.get("sparse_adjacency", False):
+            for graph in [data, *clients]:
+                attach_sparse_adjacency(graph)
         propagation_contract = None
         if spec.is_feature_propagation:
             requested = spec.loader_key
@@ -610,6 +618,25 @@ def _apply_analysis_baseline(clients: list[Any], baseline: str) -> list[Any]:
         result.x = imputed
         outputs.append(result)
     return outputs
+
+
+def attach_sparse_adjacency(graph: Any) -> None:
+    """Attach ``graph.adj_t``, the transposed adjacency as a SparseTensor.
+
+    ``_forward`` then runs message passing as SpMM instead of per-edge messages,
+    which is what makes ogbn-products fit on one GPU.  ``edge_index`` stays for
+    bookkeeping and hashing.  Edge-weighted graphs (mechanism controls) keep the
+    edge_index path.
+    """
+    if getattr(graph, "edge_weight", None) is not None:
+        return
+    from torch_sparse import SparseTensor
+
+    edge_index = graph.edge_index
+    n = int(graph.num_nodes)
+    graph.adj_t = SparseTensor(
+        row=edge_index[1], col=edge_index[0], sparse_sizes=(n, n)
+    )
 
 
 def _apply_control(clients: list[Any], control: str, resolved: Mapping[str, Any]) -> list[Any]:
