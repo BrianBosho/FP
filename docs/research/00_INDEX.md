@@ -45,6 +45,7 @@ Earlier:
 
 - [FedProp top ideas for extension](https://docs.google.com/document/d/1z4-WGWZRw708Yzo-Joi_fb6qZPjtWtgXWzLMV_Lz72Q)
 - [Synthesis and directions (decision document)](https://docs.google.com/document/d/1_ChpYcgGHe1E6slsj7yZMD_TTTi-Rm_xv5AOIiXRGMg)
+- [FedProp directions already explored (inventory)](https://docs.google.com/document/d/1XhGbIMDYU_-Bk-1e0GbWppWu2Onqp6hYj5lEOBhEYrI): everything tried or planned before v2, with status and results
 - [Reformulated FedProp Methodology](https://docs.google.com/document/d/1vc12IAxzWH7FNSRcHscyqOPms22VwwQ_oabtcL-GwAg)
 - [Propagation approach](https://docs.google.com/document/d/1FSBor-GlQuGe5u6eQHBa-xYJ7lPuMK7PsemFJI3-8aw)
 
