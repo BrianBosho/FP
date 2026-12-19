@@ -19,6 +19,8 @@ This index lists everything on FedProp (communication-free feature propagation f
 2. [Synthesis and directions (decision document)](https://docs.google.com/document/d/1_ChpYcgGHe1E6slsj7yZMD_TTTi-Rm_xv5AOIiXRGMg): the open decisions, the reframing and the paper shape.
 3. [Technical review of the AAAI manuscript](https://docs.google.com/document/d/1rox25kjtP4G-uu0OcCdmOIdqcAg1iRwDnZYKGzTPPGY): errors found and fixes needed.
 4. [Experiment plan v2 (draft)](https://docs.google.com/document/d/1QBZgNy24r4bk5mA5YsW-ZApcSROQIeYpA2OsZ1Yk17k): studies S0–S7 and the W&B layout.
+5. [Paper experiment map (v2)](https://docs.google.com/document/d/1rz-i1SlpgVrFJBA3xyxd4_aXEWKZXT5SCkuYRIesyHs): paper sections → tables → studies → jobs, with early results.
+6. [Propagator analysis (live report)](https://docs.google.com/document/d/1TTKU0D2VB2iEPYceB4BFVUis17_vl8gWLMmEl5RA2Kw): per-cell accuracy, paired gains over zero fill, gap closed, cost; regenerated as runs finish.
 
 ## 01_paper — [folder](https://drive.google.com/drive/folders/1wCxhLaTwVFTzqWyx932W_grTzh5FPZrp)
 
@@ -52,6 +54,8 @@ Earlier:
 
 ## 04_experiments — [folder](https://drive.google.com/drive/folders/1p2KCLdyKHmTzWn8Ve_VBOTJZG2QDWwbI)
 
+- [Paper experiment map (v2)](https://docs.google.com/document/d/1rz-i1SlpgVrFJBA3xyxd4_aXEWKZXT5SCkuYRIesyHs): current
+- [Propagator analysis (live report)](https://docs.google.com/document/d/1TTKU0D2VB2iEPYceB4BFVUis17_vl8gWLMmEl5RA2Kw); CSVs in ResearchHub/studies/fedprop/reports/propagators
 - [Experiment plan v2 (draft)](https://docs.google.com/document/d/1QBZgNy24r4bk5mA5YsW-ZApcSROQIeYpA2OsZ1Yk17k): current
 - [FedProp_Experimental_Design_Locked](https://docs.google.com/document/d/12NapGGlI_dbrMNq41DY2nIvUw80iW4mhVcQMnwyGQNY)
 - [FedProp_Experimental_Plan](https://docs.google.com/document/d/1j7Fj9cIbmR1y0XykFgl6n5ISszjGqvACTPz2NIP53R8)
